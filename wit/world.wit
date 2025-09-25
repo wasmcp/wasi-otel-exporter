@@ -1,12 +1,35 @@
-// If the repository defines `interface`s, this file can define a minimal world
-// which contains those interfaces, to allow documentation to be generated for
-// them.
-//
-// Proposals should remove these `//` commments, and edit the `world` name and
-// imports below to pull in their own `interface`s.
+package wasi:otel-sdk@1.0.0;
 
-package wasi:example-package;
+/// World definitions for OpenTelemetry SDK component composition
+///
+/// This file defines WebAssembly Component Model worlds for proper
+/// component composition following Component Model best practices.
 
-world imports {
-    import example-interface;
+/// Primary OpenTelemetry SDK component world
+/// Provides telemetry providers and export capabilities
+@since(version = 1.0.0)
+world telemetry-sdk {
+  /// Import core interfaces
+  import types;
+  import config;
+  import context;
+
+  /// Export the main API interfaces
+  export api;
+  export exporter;
+}
+
+/// Simple instrumented application world
+@since(version = 1.0.0)
+world instrumented-app {
+  /// Import telemetry interfaces
+  import api;
+  import context;
+}
+
+/// Configuration provider world
+@since(version = 1.0.0)
+world config-provider {
+  /// Export configuration interface
+  export config;
 }

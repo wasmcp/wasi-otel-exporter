@@ -1,0 +1,118 @@
+package wasi:otel-sdk@1.0.0;
+
+/// Context propagation for direct component calls in WebAssembly environments
+///
+/// This interface provides W3C TraceContext-compliant context propagation
+/// through direct function parameters instead of HTTP headers, enabling
+/// distributed tracing across WebAssembly component boundaries.
+
+@since(version = 1.0.0)
+interface context {
+  use types.{
+    span-context
+  };
+
+  /// Context carrier for component boundary transmission
+  /// Replaces HTTP headers with direct parameter passing
+  @since(version = 1.0.0)
+  record context-carrier {
+    /// Context field name (e.g., "traceparent", "tracestate")
+    key: string,
+    /// Serialized context value (W3C format)
+    value: string,
+  }
+
+  /// Context propagation result with error handling
+  @since(version = 1.0.0)
+  variant context-result {
+    /// Successfully extracted or injected context
+    success(span-context),
+    /// No context found (not an error)
+    not-found,
+    /// Invalid context format or parsing error
+    invalid(string),
+  }
+
+  /// Core context propagation functions for component calls
+  /// Enables distributed tracing across component boundaries
+
+  /// Extract span context from context carriers
+  /// Used by receiving components to continue traces
+  extract-context: func(carriers: list<context-carrier>) -> context-result;
+
+  /// Inject span context into context carriers
+  /// Used by calling components to propagate traces
+  inject-context: func(
+    context: span-context,
+    carriers: list<context-carrier>
+  ) -> list<context-carrier>;
+
+  /// Create context carriers from span context
+  /// Generates W3C TraceContext format carriers
+  create-carriers: func(context: span-context) -> list<context-carrier>;
+
+  /// Parse W3C TraceContext traceparent header format
+  /// Converts "00-trace_id-span_id-flags" to span-context
+  parse-traceparent: func(traceparent: string) -> context-result;
+
+  /// Format span context as W3C TraceContext traceparent
+  /// Converts span-context to "00-trace_id-span_id-flags"
+  format-traceparent: func(context: span-context) -> string;
+
+  /// Parse W3C TraceState header format
+  /// Converts "key1=value1,key2=value2" to trace-state string
+  parse-tracestate: func(tracestate: string) -> result<string, string>;
+
+  /// Format trace state as W3C TraceState header
+  /// Converts trace-state string to "key1=value1,key2=value2"
+  format-tracestate: func(tracestate: string) -> string;
+
+  /// Utility functions for context handling
+
+  /// Create empty context carriers list
+  create-empty-carriers: func() -> list<context-carrier>;
+
+  /// Add context carrier to existing list
+  add-carrier: func(
+    carriers: list<context-carrier>,
+    key: string,
+    value: string
+  ) -> list<context-carrier>;
+
+  /// Get context carrier value by key
+  get-carrier-value: func(
+    carriers: list<context-carrier>,
+    key: string
+  ) -> option<string>;
+
+  /// Validate W3C TraceContext format compliance
+  validate-traceparent: func(traceparent: string) -> result<_, string>;
+
+  /// Generate random trace ID (16 bytes)
+  generate-trace-id: func() -> list<u8>;
+
+  /// Generate random span ID (8 bytes)
+  generate-span-id: func() -> list<u8>;
+
+  /// Create root span context (no parent)
+  create-root-context: func(
+    trace-id: list<u8>,
+    span-id: list<u8>,
+    trace-flags: u8
+  ) -> span-context;
+
+  /// Create child span context from parent
+  create-child-context: func(
+    parent: span-context,
+    span-id: list<u8>
+  ) -> span-context;
+
+  /// Check if span context is valid
+  is-valid-context: func(context: span-context) -> bool;
+
+  /// Check if context indicates sampling
+  is-sampled: func(context: span-context) -> bool;
+
+  /// Set sampling flag in context
+  set-sampled: func(context: span-context, sampled: bool) -> span-context;
+}

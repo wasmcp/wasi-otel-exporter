@@ -1,0 +1,104 @@
+package wasi:otel-sdk@1.0.0;
+
+/// Configuration types for OpenTelemetry SDK initialization and behavior
+///
+/// This interface defines all configuration structures for telemetry
+/// providers, sampling strategies, limits, and instrumentation scopes
+/// following OpenTelemetry semantic conventions.
+
+@since(version = 1.0.0)
+interface config {
+  use types.{
+    attribute, otel-resource, instrumentation-scope
+  };
+
+  /// Complete SDK configuration for telemetry initialization
+  @since(version = 1.0.0)
+  record telemetry-config {
+    /// Service/component identification attributes
+    service-resource: otel-resource,
+    /// Trace sampling configuration
+    trace-sampler: sampler-config,
+    /// Export destinations and formats
+    exporters: list<exporter-config>,
+    /// Data collection limits and bounds
+    limits: limits-config,
+  }
+
+  /// Sampling strategy configuration variants
+  @since(version = 1.0.0)
+  variant sampler-config {
+    /// Sample all traces (100% sampling)
+    always-on,
+    /// Sample no traces (0% sampling)
+    always-off,
+    /// Sample based on trace ID hash ratio (0.0-1.0)
+    trace-id-ratio(f64),
+    /// Defer to parent span sampling decision (simplified)
+    parent-based,
+  }
+
+  /// Per-signal data limits to prevent resource exhaustion
+  @since(version = 1.0.0)
+  record limits-config {
+    /// Maximum attributes per span
+    max-attributes-per-span: u32,
+    /// Maximum events per span
+    max-events-per-span: u32,
+    /// Maximum links per span
+    max-links-per-span: u32,
+    /// Maximum length of attribute values
+    attribute-value-length-limit: u32,
+    /// Maximum total attributes per span
+    span-attribute-count-limit: u32,
+  }
+
+  /// Export destination configuration
+  @since(version = 1.0.0)
+  record exporter-config {
+    /// Exporter type identifier
+    name: string,
+    /// Destination endpoint URL
+    endpoint: string,
+    /// HTTP headers for authentication/metadata
+    headers: list<header-pair>,
+    /// Export timeout in milliseconds
+    timeout-ms: u32,
+    /// Export data serialization format
+    format: export-format,
+  }
+
+  /// Supported export serialization formats
+  @since(version = 1.0.0)
+  variant export-format {
+    /// OpenTelemetry Protocol - Protocol Buffers
+    otlp-proto,
+    /// OpenTelemetry Protocol - JSON
+    otlp-json,
+  }
+
+  /// HTTP header key-value pair
+  @since(version = 1.0.0)
+  record header-pair {
+    /// Header name
+    key: string,
+    /// Header value
+    value: string,
+  }
+
+
+  /// Default configuration factory functions
+
+  /// Get default SDK configuration for edge environments
+  get-default-config: func() -> telemetry-config;
+
+  /// Create configuration with custom resource attributes
+  create-config: func(
+    service-resource: otel-resource,
+    sampler: sampler-config,
+    exporters: list<exporter-config>
+  ) -> telemetry-config;
+
+  /// Validate configuration for completeness and correctness
+  validate-config: func(config: telemetry-config) -> result<_, string>;
+}

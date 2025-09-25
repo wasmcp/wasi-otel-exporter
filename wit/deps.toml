@@ -1,0 +1,29 @@
+# Package dependencies for wasi:otel-sdk@1.0.0
+#
+# This file defines external dependencies and version constraints
+# for the OpenTelemetry SDK WebAssembly Component Model package.
+
+[package]
+name = "wasi:otel-sdk"
+version = "1.0.0"
+description = "OpenTelemetry SDK for WebAssembly Component Model environments"
+license = "Apache-2.0"
+repository = "https://github.com/example/wasi-otel-exporter"
+
+# Currently no external WIT dependencies
+# This SDK is designed to be self-contained to minimize transitive imports
+# and provide a complete OpenTelemetry implementation for edge environments.
+
+# Future potential dependencies:
+#
+# [dependencies]
+# # W3C standard interfaces (if standardized)
+# "w3c:trace-context" = "1.0.0"
+#
+# # WASI standard interfaces (if used)
+# "wasi:http" = "0.2.0"  # For HTTP export transport
+# "wasi:clocks" = "0.2.0"  # For timestamp generation
+# "wasi:random" = "0.2.0"  # For trace/span ID generation
+#
+# # OpenTelemetry standard interfaces (if they emerge)
+# "otel:types" = "1.0.0"  # Standard telemetry types
