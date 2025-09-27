@@ -1,0 +1,241 @@
+package wasi:otel-sdk@1.0.0;
+
+/// Complete OpenTelemetry metrics interface
+///
+/// This interface contains all metrics functionality: types, API resources,
+/// configuration, and export. A metrics-only component imports just this
+/// interface plus common foundation - no cross-signal dependencies.
+@since(version = 1.0.0)
+interface metrics {
+  use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
+  use otel-export.{export-config, export-result, export-protocol};
+
+  // ============================================================================
+  // METRIC TYPES
+  // ============================================================================
+
+  /// Metric instrument types following OpenTelemetry conventions
+  @since(version = 1.0.0)
+  variant instrument-kind {
+    /// Counter - monotonically increasing values
+    counter,
+    /// UpDownCounter - values that can increase and decrease
+    up-down-counter,
+    /// Histogram - distribution of measurements
+    histogram,
+    /// Gauge - current value at a point in time
+    gauge,
+  }
+
+  /// Aggregation temporality for metric data points
+  @since(version = 1.0.0)
+  variant aggregation-temporality {
+    /// Delta - measurements since last export
+    delta,
+    /// Cumulative - measurements since process start
+    cumulative,
+  }
+
+  /// Metric data point value types
+  @since(version = 1.0.0)
+  variant metric-value {
+    /// 64-bit signed integer value
+    int64(s64),
+    /// IEEE 754 64-bit floating point value
+    float64(f64),
+  }
+
+  /// Histogram bucket boundary and count
+  @since(version = 1.0.0)
+  record histogram-bucket {
+    /// Upper boundary (exclusive, +Inf for last bucket)
+    upper-bound: f64,
+    /// Count of measurements in this bucket
+    count: u64,
+  }
+
+  /// Histogram data with distribution information
+  @since(version = 1.0.0)
+  record histogram-data {
+    /// Total count of measurements
+    count: u64,
+    /// Sum of all measurements (optional)
+    sum: option<f64>,
+    /// Minimum measurement (optional)
+    min: option<f64>,
+    /// Maximum measurement (optional)
+    max: option<f64>,
+    /// Histogram buckets with counts
+    buckets: list<histogram-bucket>,
+  }
+
+  /// Exemplar - sample measurement with trace context
+  @since(version = 1.0.0)
+  record exemplar {
+    /// Measurement value
+    value: f64,
+    /// Measurement timestamp (Unix epoch nanoseconds)
+    timestamp: u64,
+    /// Trace ID for correlation (16 bytes)
+    trace-id: option<list<u8>>,
+    /// Span ID for correlation (8 bytes)
+    span-id: option<list<u8>>,
+    /// Exemplar attributes
+    attributes: list<attribute>,
+  }
+
+  /// Complete metric data point for export
+  @since(version = 1.0.0)
+  record metric-data-point {
+    /// Data point start time (Unix epoch nanoseconds)
+    start-time: u64,
+    /// Data point timestamp (Unix epoch nanoseconds)
+    timestamp: u64,
+    /// Metric value (counter, gauge, etc.)
+    value: option<metric-value>,
+    /// Histogram distribution data
+    histogram: option<histogram-data>,
+    /// Data point attributes (series identity)
+    attributes: list<attribute>,
+    /// Sample measurements with trace context
+    exemplars: list<exemplar>,
+  }
+
+  /// Complete metric for export
+  @since(version = 1.0.0)
+  record metric-data {
+    /// Metric name (should be low cardinality)
+    name: string,
+    /// Metric description
+    description: option<string>,
+    /// Metric unit (e.g., "ms", "bytes", "1")
+    unit: option<string>,
+    /// Instrument type
+    kind: instrument-kind,
+    /// Aggregation temporality
+    temporality: aggregation-temporality,
+    /// Metric data points
+    data-points: list<metric-data-point>,
+    /// Instrumentation scope that created this metric (OTLP requirement)
+    instrumentation-scope: instrumentation-scope,
+  }
+
+  // ============================================================================
+  // METRIC CONFIGURATION
+  // ============================================================================
+
+  /// Per-signal data limits to prevent resource exhaustion
+  @since(version = 1.0.0)
+  record metric-limits-config {
+    /// Maximum attributes per metric data point
+    max-attributes-per-data-point: u32,
+    /// Maximum length of attribute values
+    attribute-value-length-limit: u32,
+    /// Maximum total attributes per metric
+    metric-attribute-count-limit: u32,
+    /// Maximum number of exemplars per data point
+    max-exemplars-per-data-point: u32,
+  }
+
+  // ============================================================================
+  // METRIC API - Leverages component-managed context from common interface
+  // ============================================================================
+
+  /// Telemetry provider handle types
+  /// These are opaque handles to provider instances
+  type instrument = u32;
+
+  /// Meter provider resource for metrics collection
+  /// Creates and manages meter instances
+  @since(version = 1.0.0)
+  resource meter-provider {
+    /// Get a meter for the given instrumentation scope
+    get-meter: func(
+      name: string,
+      version: option<string>,
+      schema-url: option<string>,
+      attributes: list<attribute>
+    ) -> meter;
+  }
+
+  /// Meter resource for metrics instrumentation
+  /// Creates instruments and records measurements
+  @since(version = 1.0.0)
+  resource meter {
+    /// Create a counter instrument
+    create-counter: func(
+      name: string,
+      description: option<string>,
+      unit: option<string>
+    ) -> instrument;
+
+    /// Create an up-down counter instrument
+    create-up-down-counter: func(
+      name: string,
+      description: option<string>,
+      unit: option<string>
+    ) -> instrument;
+
+    /// Create a histogram instrument
+    create-histogram: func(
+      name: string,
+      description: option<string>,
+      unit: option<string>
+    ) -> instrument;
+
+    /// Create a gauge instrument
+    create-gauge: func(
+      name: string,
+      description: option<string>,
+      unit: option<string>
+    ) -> instrument;
+
+    /// Record a measurement on an instrument
+    record-measurement: func(
+      instrument: instrument,
+      value: f64,
+      attributes: list<attribute>
+    );
+
+    /// Check if this meter is enabled (optimization)
+    enabled: func() -> bool;
+  }
+
+  // ============================================================================
+  // METRIC EXPORT - Signal-specific export functionality (OTLP /v1/metrics)
+  // ============================================================================
+
+  /// Metric exporter resource for OTLP metric export
+  /// Handles export to OTLP /v1/metrics endpoint
+  @since(version = 1.0.0)
+  resource metric-exporter {
+    /// Export a batch of metrics to the configured endpoint
+    /// Requires resource information for OTLP compliance
+    export-metrics: func(metrics: list<metric-data>, service-resource: otel-resource) -> export-result;
+
+    /// Force flush any pending metrics
+    force-flush: func() -> bool;
+
+    /// Finalize the exporter and flush remaining data
+    /// Consumes the exporter handle (WASI pattern)
+    finish: static func(this: metric-exporter) -> bool;
+  }
+
+  // Metric export functions
+  /// Create a metric exporter with the given configuration
+  /// Maps to OTLP /v1/metrics endpoint
+  create-metric-exporter: func(config: export-config) -> result<metric-exporter, string>;
+
+  /// Export a batch of metrics using the provided configuration
+  /// Direct export without creating a persistent exporter
+  /// Requires resource information for OTLP compliance
+  export-metric-batch: func(metrics: list<metric-data>, service-resource: otel-resource, config: export-config) -> export-result;
+
+  /// Serialize metrics to OTLP format for export
+  /// Returns raw bytes ready for HTTP transport
+  serialize-metrics: func(metrics: list<metric-data>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, string>;
+
+  /// Validate metrics before export
+  /// Checks for required fields and data consistency
+  validate-metrics: func(metrics: list<metric-data>) -> result<_, string>;
+}

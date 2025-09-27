@@ -1,0 +1,238 @@
+package wasi:otel-sdk@1.0.0;
+
+/// Complete OpenTelemetry tracing interface
+///
+/// This interface contains all tracing functionality: types, API resources,
+/// configuration, and export. A tracing-only component imports just this
+/// interface plus common foundation - no cross-signal dependencies.
+@since(version = 1.0.0)
+interface trace {
+  use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
+  use context.{span-context};
+  use otel-export.{export-config, export-result, export-protocol};
+
+  // ============================================================================
+  // TRACE TYPES
+  // ============================================================================
+
+  /// OpenTelemetry span kind classification
+  @since(version = 1.0.0)
+  variant span-kind {
+    /// Default internal operation
+    internal,
+    /// Incoming request handler
+    server,
+    /// Outgoing request caller
+    client,
+    /// Async operation initiator (doesn't wait for response)
+    producer,
+    /// Async operation processor
+    consumer,
+  }
+
+  /// Span completion status following OpenTelemetry conventions
+  @since(version = 1.0.0)
+  variant span-status {
+    /// Default status - not explicitly set
+    unset,
+    /// Operation completed successfully
+    ok,
+    /// Operation completed with error
+    error(string),
+  }
+
+  /// Timestamped event within a span
+  @since(version = 1.0.0)
+  record span-event {
+    /// Event name/type identifier
+    name: string,
+    /// Event occurrence timestamp (Unix epoch nanoseconds)
+    timestamp: u64,
+    /// Event metadata
+    attributes: list<attribute>,
+  }
+
+  /// Link to another span (for distributed tracing)
+  @since(version = 1.0.0)
+  record span-link {
+    /// Target span context
+    context: span-context,
+    /// Link metadata
+    attributes: list<attribute>,
+  }
+
+  /// Complete span data for export
+  @since(version = 1.0.0)
+  record span-data {
+    /// Operation name (should be low cardinality)
+    name: string,
+    /// Span identity and propagation context
+    context: span-context,
+    /// Parent span ID if this is a child span
+    parent-span-id: option<list<u8>>,
+    /// Operation type classification
+    kind: span-kind,
+    /// Span start time (Unix epoch nanoseconds)
+    start-time: u64,
+    /// Span end time (Unix epoch nanoseconds, none if still active)
+    end-time: option<u64>,
+    /// Span metadata
+    attributes: list<attribute>,
+    /// Timestamped events within span
+    events: list<span-event>,
+    /// Links to related spans
+    links: list<span-link>,
+    /// Final span status
+    status: span-status,
+    /// Instrumentation scope that created this span (OTLP requirement)
+    instrumentation-scope: instrumentation-scope,
+  }
+
+  // ============================================================================
+  // TRACE CONFIGURATION
+  // ============================================================================
+
+  /// Sampling strategy configuration variants
+  @since(version = 1.0.0)
+  variant sampler-config {
+    /// Sample all traces (100% sampling)
+    always-on,
+    /// Sample no traces (0% sampling)
+    always-off,
+    /// Sample based on trace ID hash ratio (0.0-1.0)
+    trace-id-ratio(f64),
+    /// Defer to parent span sampling decision (simplified)
+    parent-based,
+  }
+
+  /// Per-signal data limits to prevent resource exhaustion
+  @since(version = 1.0.0)
+  record trace-limits-config {
+    /// Maximum attributes per span
+    max-attributes-per-span: u32,
+    /// Maximum events per span
+    max-events-per-span: u32,
+    /// Maximum links per span
+    max-links-per-span: u32,
+    /// Maximum length of attribute values
+    attribute-value-length-limit: u32,
+    /// Maximum total attributes per span
+    span-attribute-count-limit: u32,
+  }
+
+  // ============================================================================
+  // TRACE API - Leverages component-managed context from common interface
+  // ============================================================================
+
+  /// Telemetry provider handle types
+  /// These are opaque handles to provider instances
+  type tracer = u32;
+
+  /// Span resource for distributed tracing
+  /// Follows WASI resource lifecycle with static finish method
+  @since(version = 1.0.0)
+  resource span {
+    /// Get the span's context for propagation
+    get-context: func() -> span-context;
+
+    /// Check if span is recording telemetry data
+    is-recording: func() -> bool;
+
+    /// Add or update a span attribute
+    set-attribute: func(key: string, value: attribute-value);
+
+    /// Add a timestamped event to the span
+    add-event: func(
+      name: string,
+      attributes: list<attribute>,
+      timestamp: option<u64>
+    );
+
+    /// Add a link to another span (after span creation)
+    /// Links added after creation may not be considered by samplers
+    add-link: func(link: span-link);
+
+    /// Set the span's final status
+    set-status: func(status: span-status);
+
+    /// Update the span's operation name
+    update-name: func(name: string);
+
+    /// Record an exception as a span event
+    record-exception: func(
+      exception-type: string,
+      message: string,
+      stacktrace: option<string>
+    );
+
+    /// Finalize the span and return complete span data
+    /// This consumes the span resource (WASI pattern)
+    /// Must be called to complete telemetry collection
+    finish: static func(this: span, end-time: option<u64>) -> span-data;
+  }
+
+  /// Tracer provider resource for distributed tracing
+  /// Creates and manages tracer instances
+  @since(version = 1.0.0)
+  resource tracer-provider {
+    /// Get a tracer for the given instrumentation scope
+    get-tracer: func(
+      name: string,
+      version: option<string>,
+      schema-url: option<string>,
+      attributes: list<attribute>
+    ) -> tracer;
+
+    /// Create a new span using active context from common interface
+    /// No context parameter needed - uses component-managed context
+    start-span: func(
+      tracer: tracer,
+      name: string,
+      kind: span-kind,
+      attributes: list<attribute>,
+      links: list<span-link>,
+      start-time: option<u64>
+    ) -> span;
+
+    /// Check if tracing is enabled (optimization)
+    tracer-enabled: func(tracer: tracer) -> bool;
+  }
+
+  // ============================================================================
+  // TRACE EXPORT - Signal-specific export functionality (OTLP /v1/traces)
+  // ============================================================================
+
+  /// Trace exporter resource for OTLP trace export
+  /// Handles export to OTLP /v1/traces endpoint
+  @since(version = 1.0.0)
+  resource trace-exporter {
+    /// Export a batch of spans to the configured endpoint
+    /// Requires resource information for OTLP compliance
+    export-spans: func(spans: list<span-data>, service-resource: otel-resource) -> export-result;
+
+    /// Force flush any pending spans
+    force-flush: func() -> bool;
+
+    /// Finalize the exporter and flush remaining data
+    /// Consumes the exporter handle (WASI pattern)
+    finish: static func(this: trace-exporter) -> bool;
+  }
+
+  // Trace export functions
+  /// Create a trace exporter with the given configuration
+  /// Maps to OTLP /v1/traces endpoint
+  create-trace-exporter: func(config: export-config) -> result<trace-exporter, string>;
+
+  /// Export a batch of spans using the provided configuration
+  /// Direct export without creating a persistent exporter
+  /// Requires resource information for OTLP compliance
+  export-trace-batch: func(spans: list<span-data>, service-resource: otel-resource, config: export-config) -> export-result;
+
+  /// Serialize spans to OTLP format for export
+  /// Returns raw bytes ready for HTTP transport
+  serialize-spans: func(spans: list<span-data>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, string>;
+
+  /// Validate spans before export
+  /// Checks for required fields and data consistency
+  validate-spans: func(spans: list<span-data>) -> result<_, string>;
+}

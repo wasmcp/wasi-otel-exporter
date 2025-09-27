@@ -1,27 +1,14 @@
-# [Example WASI proposal]
+# WASI OpenTelemetry SDK
 
-This template can be used to start a new proposal, which can then be proposed in the WASI Subgroup meetings.
-
-The sections below are recommended. However, every proposal is different, and the community can help you flesh out the proposal, so don't block on having something filled in for each one of them.
-
-Thank you to the W3C Privacy CG for the [inspiration](https://github.com/privacycg/template)!
-
-# [Title]
-
-A proposed [WebAssembly System Interface](https://github.com/WebAssembly/WASI) API.
+A WebAssembly Component Model implementation of the OpenTelemetry SDK optimized for edge computing environments.
 
 ### Current Phase
 
-[Fill in the current phase, e.g. Phase 1]
+Phase 1 - Implementation and Specification Development
 
 ### Champions
 
-<!---
-Please limit to one champion per company or organization
--->
-- [Champion 1]
-- [Champion 2]
-- [etc.]
+- [To be determined based on project adoption]
 
 ### Portability Criteria
 
@@ -46,70 +33,114 @@ TODO before entering Phase 2.
 
 ### Introduction
 
-[The "executive summary" or "abstract". Explain in a few sentences what the goals of the project are, and a brief overview of how the solution works. This should be no more than 1-2 paragraphs.]
+The WASI OpenTelemetry SDK provides a complete observability solution for WebAssembly components running in edge computing environments. This implementation follows the OpenTelemetry specification while optimizing for the unique constraints of WebAssembly's component model: per-invocation lifecycles, stateless execution, and deterministic resource cleanup.
 
-### Goals [or Motivating Use Cases, or Scenarios]
+The SDK supports all three core observability signals (traces, logs, metrics) with OTLP-compliant export capabilities, enabling seamless integration with existing OpenTelemetry infrastructure while leveraging the security, portability, and efficiency benefits of WebAssembly components.
 
-[What is the end-user need which this project aims to address?]
+### Goals
+
+#### Primary Goals
+- **Edge Computing Observability**: Enable comprehensive telemetry collection in edge computing environments where traditional OpenTelemetry SDKs don't fit due to resource constraints and execution model differences
+- **WASM Component Integration**: Provide native WebAssembly Component Model interfaces that leverage WIT resources, handle ownership, and proper lifecycle management
+- **OTLP Compliance**: Maintain full compatibility with OpenTelemetry Protocol (OTLP) to integrate seamlessly with existing observability infrastructure (Jaeger, Grafana, DataDog, etc.)
+- **Per-Invocation Efficiency**: Optimize for stateless, per-invocation telemetry collection and export patterns typical in serverless and edge computing
+
+#### Motivating Use Cases
+
+**Edge Function Observability**
+- Serverless functions running on CDN edge nodes need lightweight telemetry
+- Request tracing in distributed edge infrastructure
+
+**Component Mesh Observability**
+- Inter-service communication monitoring in WASM-based infrastructure
+- Security and performance monitoring for component-to-component calls
 
 ### Non-goals
 
-[If there are "adjacent" goals which may appear to be in scope but aren't, enumerate them here. This section may be fleshed out as your design progresses and you encounter necessary technical and other trade-offs.]
+- **Long-running Application SDKs**: This implementation is not intended to replace traditional OpenTelemetry SDKs in long-running applications where persistent background processes, complex sampling strategies, and cross-request state management are beneficial
+
+- **Full OpenTelemetry Feature Parity**: While maintaining OTLP compliance, certain OpenTelemetry specification features like asynchronous instruments and persistent callbacks are intentionally omitted due to edge computing constraints (see [omitted features documentation](.agent/1%20-%20wit/5%20-%20omitted-features.md))
+
+- **Native WASI API Proposal**: This is an SDK implementation using existing WebAssembly Component Model patterns, not a proposal for new WASI APIs. It leverages WIT interfaces for component-to-component communication rather than system-level APIs
+
+- **Multi-Runtime Compatibility**: Optimized specifically for WebAssembly Component Model environments; not designed for compatibility with traditional language runtimes or non-WASM execution environments
 
 ### API walk-through
 
-The full API documentation can be found [here](wasi-proposal-template.md).
-
-[Walk through of how someone would use this API.]
-
-#### [Use case 1]
-
-[Provide example code snippets and diagrams explaining how the API would be used to solve the given problem]
-
-#### [Use case 2]
-
-[etc.]
+API documentation and usage examples will be provided once the implementation is complete. See the [wit/](wit/) directory for current WIT interface specifications.
 
 ### Detailed design discussion
 
-[This section should mostly refer to the .wit.md file that specifies the API. This section is for any discussion of the choices made in the API which don't make sense to document in the spec file itself.]
+The WIT interface specifications can be found in the [wit/](wit/) directory. Key design decisions that shaped the API:
 
-#### [Tricky design choice #1]
+#### Component-Managed Context vs Parameter Passing
 
-[Talk through the tradeoffs in coming to the specific design point you want to make.]
+Traditional OpenTelemetry SDKs require explicit context parameter passing for distributed tracing. Our implementation leverages WebAssembly Component Model's instance-scoped execution to manage context automatically within component boundaries.
 
+```wit
+// Component-managed context (our approach)
+start-span: func(tracer: tracer, name: string, kind: span-kind, ...) -> span;
+
+// vs. Traditional explicit context passing (not used)
+start-span-with-context: func(tracer: tracer, context: span-context, name: string, ...) -> span;
 ```
-// Illustrated with example code.
+
+This design choice optimizes for edge computing's per-invocation model where context naturally exists within component instance scope, eliminating the need for explicit context threading through function calls.
+
+#### Resource-Based Lifecycle Management
+
+All telemetry resources follow WASI's resource ownership patterns with explicit `finish` methods for deterministic cleanup:
+
+```wit
+resource trace-exporter {
+  export-spans: func(spans: list<span-data>, service-resource: otel-resource) -> export-result;
+  finish: static func(this: trace-exporter) -> bool;  // Required - consumes handle
+}
 ```
 
-[This may be an open question, in which case you should link to any active discussion threads.]
+This ensures proper resource cleanup before component termination and aligns with WebAssembly's deterministic execution model.
 
-#### [Tricky design choice 2]
+#### Signal-Specific Export Architecture
 
-[etc.]
+Each observability signal (traces, logs, metrics) handles its own export independently, avoiding cross-signal dependencies:
+
+- `trace.wit` exports to OTLP `/v1/traces`
+- `logs.wit` exports to OTLP `/v1/logs`
+- `metrics.wit` exports to OTLP `/v1/metrics`
+
+This enables components to import only the signals they need, minimizing resource footprint while maintaining full OTLP compliance.
 
 ### Considered alternatives
 
-[This section is not required if you already covered considered alternatives in the design discussion above.]
+#### Existing WASI OpenTelemetry Implementation
 
-#### [Alternative 1]
+**Alternative**: Build upon the existing [wasi-otel](https://github.com/calebschoepp/wasi-otel) implementation.
 
-[Describe an alternative which was considered, and why you decided against it.]
+**Decision**: The existing implementation provides only basic tracing functionality without comprehensive signal support, export capabilities, or adherence to OpenTelemetry specification patterns. It lacks the architectural foundation needed for a complete observability solution.
 
-#### [Alternative 2]
-
-[etc.]
+**Current Approach**: Build a comprehensive implementation from scratch following OpenTelemetry specifications, WebAssembly Component Model best practices, and edge computing optimization patterns.
 
 ### Stakeholder Interest & Feedback
 
-TODO before entering Phase 3.
+This project is currently in early development. Stakeholder feedback and implementation interest is welcome.
 
-[This should include a list of implementers who have expressed interest in implementing the proposal]
+**Potential Implementation Areas:**
+- WebAssembly runtime environments supporting Component Model
+- Edge computing platforms utilizing WASM for serverless functions
+- Service mesh implementations using WebAssembly components
+- Observability tooling providers seeking edge computing integration
+
+Please open issues or discussions in this repository to express interest or provide feedback.
 
 ### References & acknowledgements
 
-Many thanks for valuable feedback and advice from:
+**Technical References:**
+- [OpenTelemetry Specification](https://opentelemetry.io/docs/specs/otel/)
+- [WebAssembly Component Model](https://component-model.bytecodealliance.org/)
+- [WIT (WebAssembly Interface Types)](https://component-model.bytecodealliance.org/design/wit.html)
+- [OTLP Protocol Specification](https://opentelemetry.io/docs/specs/otlp/)
 
-- [Person 1]
-- [Person 2]
-- [etc.]
+**Related Projects:**
+- [wasi-otel](https://github.com/calebschoepp/wasi-otel) - Initial WASI OpenTelemetry exploration
+
+This implementation builds upon the foundational work of the OpenTelemetry and WebAssembly communities.

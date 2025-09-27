@@ -1,35 +1,90 @@
 package wasi:otel-sdk@1.0.0;
 
-/// World definitions for OpenTelemetry SDK component composition
+/// World definitions for OpenTelemetry observability component composition
 ///
-/// This file defines WebAssembly Component Model worlds for proper
-/// component composition following Component Model best practices.
+/// This file defines WebAssembly Component Model worlds for signal-specific
+/// and multi-signal component composition following Component Model best practices.
+/// Uses focused interface imports for minimal dependency surfaces.
 
-/// Primary OpenTelemetry SDK component world
-/// Provides telemetry providers and export capabilities
+// ============================================================================
+// SINGLE-SIGNAL WORLDS
+// ============================================================================
+
+/// Tracing-only SDK component world
+/// Provides tracing providers and span management capabilities
 @since(version = 1.0.0)
-world telemetry-sdk {
-  /// Import core interfaces
-  import types;
-  import config;
+world trace-sdk {
+  /// Import foundation types and context management
+  import foundation;
   import context;
+  import otel-export;
 
-  /// Export the main API interfaces
-  export api;
-  export exporter;
+  /// Export complete tracing functionality with embedded export
+  export trace;
 }
 
-/// Simple instrumented application world
+/// Tracing-instrumented application world
 @since(version = 1.0.0)
-world instrumented-app {
-  /// Import telemetry interfaces
-  import api;
+world trace-app {
+  /// Import tracing functionality
+  import trace;
+  /// Import context management for cross-component propagation
   import context;
 }
 
-/// Configuration provider world
+/// Logging-only SDK component world
+/// Provides logging providers and structured logging capabilities
 @since(version = 1.0.0)
-world config-provider {
-  /// Export configuration interface
-  export config;
+world logs-sdk {
+  /// Import foundation types and export configuration
+  import foundation;
+  import otel-export;
+
+  /// Export complete logging functionality with embedded export
+  export logs;
+}
+
+/// Logging-instrumented application world
+@since(version = 1.0.0)
+world logs-app {
+  /// Import logging functionality
+  import logs;
+}
+
+/// Metrics-only SDK component world
+/// Provides meter providers and instrumentation capabilities
+@since(version = 1.0.0)
+world metrics-sdk {
+  /// Import foundation types and export configuration
+  import foundation;
+  import otel-export;
+
+  /// Export complete metrics functionality with embedded export
+  export metrics;
+}
+
+/// Metrics-instrumented application world
+@since(version = 1.0.0)
+world metrics-app {
+  /// Import metrics functionality
+  import metrics;
+}
+
+// ============================================================================
+// MULTI-SIGNAL WORLDS
+// ============================================================================
+
+/// Complete OpenTelemetry SDK component world
+/// Provides all observability signals with unified export
+@since(version = 1.0.0)
+world otel-sdk {
+  /// Import all foundation interfaces
+  import foundation;
+  import context;
+  import otel-export;
+
+  /// Export all observability signals
+  export trace;
+  export logs;
+  export metrics;
 }
