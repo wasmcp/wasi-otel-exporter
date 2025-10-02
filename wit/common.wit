@@ -225,6 +225,65 @@ interface otel-export {
     value: string,
   }
 
+  /// Basic authentication configuration
+  @since(version = 1.0.0)
+  record basic-auth-config {
+    /// Username for basic authentication
+    username: string,
+    /// Password for basic authentication
+    password: string,
+  }
+
+  /// Bearer token authentication configuration
+  @since(version = 1.0.0)
+  record bearer-token-config {
+    /// Bearer token value
+    token: string,
+  }
+
+  /// OAuth2 client credentials authentication configuration
+  @since(version = 1.0.0)
+  record oauth2-config {
+    /// OAuth2 client identifier
+    client-id: string,
+    /// OAuth2 client secret
+    client-secret: string,
+    /// Token endpoint URL
+    token-url: string,
+    /// OAuth2 scopes (optional)
+    scopes: list<string>,
+  }
+
+  /// OpenID Connect authentication configuration
+  @since(version = 1.0.0)
+  record oidc-config {
+    /// OIDC issuer URL
+    issuer-url: string,
+    /// OIDC audience
+    audience: string,
+    /// OIDC client ID (optional for some flows)
+    client-id: option<string>,
+    /// OIDC client secret (optional for some flows)
+    client-secret: option<string>,
+  }
+
+  /// Authentication configuration variants for OTLP exporters
+  @since(version = 1.0.0)
+  variant auth-config {
+    /// No authentication
+    none,
+    /// HTTP Basic authentication
+    basic(basic-auth-config),
+    /// Bearer token authentication
+    bearer(bearer-token-config),
+    /// OAuth2 client credentials flow
+    oauth2(oauth2-config),
+    /// OpenID Connect authentication
+    oidc(oidc-config),
+    /// Custom headers for other authentication mechanisms
+    headers(list<header-pair>),
+  }
+
   /// Retry configuration for export operations
   @since(version = 1.0.0)
   record retry-config {
@@ -241,8 +300,8 @@ interface otel-export {
   record export-config {
     /// OTLP endpoint URL
     endpoint: string,
-    /// HTTP headers for authentication/metadata
-    headers: list<header-pair>,
+    /// Authentication configuration
+    authentication: auth-config,
     /// Request timeout in milliseconds
     timeout-ms: u32,
     /// Export protocol (gRPC/HTTP+protobuf/HTTP+JSON)
