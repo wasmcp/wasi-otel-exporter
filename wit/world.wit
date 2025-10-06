@@ -1,10 +1,49 @@
-package wasi:otel-sdk@1.0.0;
+package wasi:otel-sdk@0.1.0-alpha.3;
 
 /// World definitions for OpenTelemetry observability component composition
 ///
 /// This file defines WebAssembly Component Model worlds for signal-specific
 /// and multi-signal component composition following Component Model best practices.
 /// Uses focused interface imports for minimal dependency surfaces.
+///
+/// Architecture:
+/// - otel-transport: HTTP transport component (imports wasi:http, exports otel-export)
+/// - Signal SDKs: Signal components (import otel-export, export signals)
+/// - WAC composition wires transport → signals for complete observability stack
+
+// ============================================================================
+// TRANSPORT COMPONENT WORLD
+// ============================================================================
+
+/// Context provider component world
+/// Implements W3C TraceContext utilities and trace/span ID generation
+/// Exported as standalone component for WAC composition with signal components
+world context-provider {
+  /// Import WASI random for trace/span ID generation
+  import wasi:random/random@0.2.0;
+
+  /// Import foundation types
+  import foundation;
+
+  /// Export context management interface
+  /// Signal components import this and WAC wires them together
+  export context;
+}
+
+/// OpenTelemetry HTTP transport component world
+/// Implements the http-client resource using WASI HTTP
+/// Exported as standalone component for WAC composition with signal components
+world otel-transport {
+  /// Import WASI HTTP for outgoing HTTP requests
+  import wasi:http/outgoing-handler@0.2.0;
+
+  /// Import foundation types for configuration
+  import foundation;
+
+  /// Export HTTP transport interface
+  /// Signal components import this and WAC wires them together
+  export otel-export;
+}
 
 // ============================================================================
 // SINGLE-SIGNAL WORLDS
@@ -12,19 +51,20 @@ package wasi:otel-sdk@1.0.0;
 
 /// Tracing-only SDK component world
 /// Provides tracing providers and span management capabilities
-@since(version = 1.0.0)
+/// Composed with otel-transport via WAC for HTTP export
 world trace-sdk {
   /// Import foundation types and context management
   import foundation;
   import context;
+
+  /// Import HTTP transport (satisfied by otel-transport component via WAC)
   import otel-export;
 
-  /// Export complete tracing functionality with embedded export
+  /// Export complete tracing functionality
   export trace;
 }
 
 /// Tracing-instrumented application world
-@since(version = 1.0.0)
 world trace-app {
   /// Import tracing functionality
   import trace;
@@ -34,18 +74,19 @@ world trace-app {
 
 /// Logging-only SDK component world
 /// Provides logging providers and structured logging capabilities
-@since(version = 1.0.0)
+/// Composed with otel-transport via WAC for HTTP export
 world logs-sdk {
-  /// Import foundation types and export configuration
+  /// Import foundation types
   import foundation;
+
+  /// Import HTTP transport (satisfied by otel-transport component via WAC)
   import otel-export;
 
-  /// Export complete logging functionality with embedded export
+  /// Export complete logging functionality
   export logs;
 }
 
 /// Logging-instrumented application world
-@since(version = 1.0.0)
 world logs-app {
   /// Import logging functionality
   import logs;
@@ -53,18 +94,19 @@ world logs-app {
 
 /// Metrics-only SDK component world
 /// Provides meter providers and instrumentation capabilities
-@since(version = 1.0.0)
+/// Composed with otel-transport via WAC for HTTP export
 world metrics-sdk {
-  /// Import foundation types and export configuration
+  /// Import foundation types
   import foundation;
+
+  /// Import HTTP transport (satisfied by otel-transport component via WAC)
   import otel-export;
 
-  /// Export complete metrics functionality with embedded export
+  /// Export complete metrics functionality
   export metrics;
 }
 
 /// Metrics-instrumented application world
-@since(version = 1.0.0)
 world metrics-app {
   /// Import metrics functionality
   import metrics;
@@ -76,11 +118,13 @@ world metrics-app {
 
 /// Complete OpenTelemetry SDK component world
 /// Provides all observability signals with unified export
-@since(version = 1.0.0)
+/// Composed with otel-transport via WAC for HTTP export
 world otel-sdk {
   /// Import all foundation interfaces
   import foundation;
   import context;
+
+  /// Import HTTP transport (satisfied by otel-transport component via WAC)
   import otel-export;
 
   /// Export all observability signals

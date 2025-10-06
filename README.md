@@ -42,7 +42,7 @@ The SDK supports all three core observability signals (traces, logs, metrics) wi
 #### Primary Goals
 - **Edge Computing Observability**: Enable comprehensive telemetry collection in edge computing environments where traditional OpenTelemetry SDKs don't fit due to resource constraints and execution model differences
 - **WASM Component Integration**: Provide native WebAssembly Component Model interfaces that leverage WIT resources, handle ownership, and proper lifecycle management
-- **OTLP Compliance**: Maintain full compatibility with OpenTelemetry Protocol (OTLP) to integrate seamlessly with existing observability infrastructure (Jaeger, Grafana, DataDog, etc.)
+- **OTLP Compliance**: Maintain full compatibility with OpenTelemetry Protocol (OTLP) to integrate seamlessly with existing observability infrastructure (Jaeger, Grafana, DataDog, etc.) with comprehensive authentication support (Basic Auth, OAuth2, OIDC)
 - **Per-Invocation Efficiency**: Optimize for stateless, per-invocation telemetry collection and export patterns typical in serverless and edge computing
 
 #### Motivating Use Cases
@@ -109,6 +109,23 @@ Each observability signal (traces, logs, metrics) handles its own export indepen
 - `metrics.wit` exports to OTLP `/v1/metrics`
 
 This enables components to import only the signals they need, minimizing resource footprint while maintaining full OTLP compliance.
+
+#### Comprehensive Authentication Support
+
+The SDK provides type-safe authentication configuration through WIT variants, supporting all major authentication mechanisms used in production observability infrastructure:
+
+```wit
+variant auth-config {
+  none,                           // No authentication
+  basic(basic-auth-config),       // HTTP Basic Auth
+  bearer(bearer-token-config),    // Bearer tokens
+  oauth2(oauth2-config),          // OAuth2 client credentials
+  oidc(oidc-config),             // OpenID Connect
+  headers(list<header-pair>),     // Custom headers
+}
+```
+
+This variant-based approach enables compile-time authentication validation while supporting diverse production deployment scenarios including cloud observability platforms, enterprise SIEM systems, and custom telemetry infrastructure.
 
 ### Considered alternatives
 

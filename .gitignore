@@ -1,3 +1,6 @@
 .agent
 .claude
 CLAUDE.md
+
+# Build artifacts
+target/

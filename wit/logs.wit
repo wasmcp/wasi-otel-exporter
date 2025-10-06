@@ -1,21 +1,19 @@
-package wasi:otel-sdk@1.0.0;
+package wasi:otel-sdk@0.1.0-alpha.3;
 
 /// Complete OpenTelemetry logging interface
 ///
 /// This interface contains all logging functionality: types, API resources,
 /// configuration, and export. A logging-only component imports just this
 /// interface plus common foundation - no cross-signal dependencies.
-@since(version = 1.0.0)
 interface logs {
   use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
-  use otel-export.{export-config, export-result, export-protocol};
+  use otel-export.{http-client, export-result, export-protocol};
 
   // ============================================================================
   // LOG TYPES
   // ============================================================================
 
   /// Severity levels following OpenTelemetry conventions
-  @since(version = 1.0.0)
   variant severity-number {
     /// Unspecified (0)
     unspecified,
@@ -34,11 +32,9 @@ interface logs {
   }
 
   /// Convert severity level to numeric value for OTLP compliance
-  @since(version = 1.0.0)
   severity-to-number: func(severity: severity-number) -> u8;
 
   /// Log record body types (OTLP AnyValue compliant)
-  @since(version = 1.0.0)
   variant log-body {
     /// String log message
     %string(string),
@@ -49,7 +45,6 @@ interface logs {
   }
 
   /// Complete log record for export
-  @since(version = 1.0.0)
   record log-record {
     /// Event timestamp (Unix epoch nanoseconds)
     timestamp: option<u64>,
@@ -80,7 +75,6 @@ interface logs {
   // ============================================================================
 
   /// Per-signal data limits to prevent resource exhaustion
-  @since(version = 1.0.0)
   record log-limits-config {
     /// Maximum attributes per log record
     max-attributes-per-record: u32,
@@ -100,7 +94,6 @@ interface logs {
 
   /// Logger provider resource for structured logging
   /// Creates and manages logger instances
-  @since(version = 1.0.0)
   resource logger-provider {
     /// Get a logger for the given instrumentation scope
     get-logger: func(
@@ -130,36 +123,34 @@ interface logs {
   // ============================================================================
 
   /// Log exporter resource for OTLP log export
-  /// Handles export to OTLP /v1/logs endpoint
-  @since(version = 1.0.0)
+  /// Handles batching and export to OTLP /v1/logs endpoint
+  /// Uses shared http-client for actual HTTP transport
   resource log-exporter {
-    /// Export a batch of log records to the configured endpoint
-    /// Requires resource information for OTLP compliance
-    export-logs: func(logs: list<log-record>, service-resource: otel-resource) -> export-result;
+    /// Create log exporter
+    constructor();
 
-    /// Force flush any pending log records
-    force-flush: func() -> bool;
+    /// Add log records to internal batch (does not trigger export)
+    add-logs: func(logs: list<log-record>);
+
+    /// Set resource information for OTLP export
+    set-resource: func(service-resource: otel-resource);
+
+    /// Export accumulated log records using the provided HTTP client
+    /// Serializes logs to OTLP format and sends to /v1/logs
+    /// Non-consuming - exporter can be reused for multiple batches
+    export-batch: func(client: borrow<http-client>) -> export-result;
+
+    /// Force flush any pending log records using the provided HTTP client
+    force-flush: func(client: borrow<http-client>) -> bool;
 
     /// Finalize the exporter and flush remaining data
+    /// Exports any remaining logs before cleanup
     /// Consumes the exporter handle (WASI pattern)
-    finish: static func(this: log-exporter) -> bool;
+    finish: static func(this: log-exporter, client: borrow<http-client>) -> bool;
   }
-
-  // Log export functions
-  /// Create a log exporter with the given configuration
-  /// Maps to OTLP /v1/logs endpoint
-  create-log-exporter: func(config: export-config) -> result<log-exporter, string>;
-
-  /// Export a batch of log records using the provided configuration
-  /// Direct export without creating a persistent exporter
-  /// Requires resource information for OTLP compliance
-  export-log-batch: func(logs: list<log-record>, service-resource: otel-resource, config: export-config) -> export-result;
 
   /// Serialize log records to OTLP format for export
   /// Returns raw bytes ready for HTTP transport
+  /// Used internally by log-exporter.export-batch()
   serialize-logs: func(logs: list<log-record>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, string>;
-
-  /// Validate log records before export
-  /// Checks for required fields and data consistency
-  validate-logs: func(logs: list<log-record>) -> result<_, string>;
 }

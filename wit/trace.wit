@@ -1,22 +1,20 @@
-package wasi:otel-sdk@1.0.0;
+package wasi:otel-sdk@0.1.0-alpha.3;
 
 /// Complete OpenTelemetry tracing interface
 ///
 /// This interface contains all tracing functionality: types, API resources,
 /// configuration, and export. A tracing-only component imports just this
 /// interface plus common foundation - no cross-signal dependencies.
-@since(version = 1.0.0)
 interface trace {
   use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
   use context.{span-context};
-  use otel-export.{export-config, export-result, export-protocol};
+  use otel-export.{http-client, export-result, export-protocol};
 
   // ============================================================================
   // TRACE TYPES
   // ============================================================================
 
   /// OpenTelemetry span kind classification
-  @since(version = 1.0.0)
   variant span-kind {
     /// Default internal operation
     internal,
@@ -31,7 +29,6 @@ interface trace {
   }
 
   /// Span completion status following OpenTelemetry conventions
-  @since(version = 1.0.0)
   variant span-status {
     /// Default status - not explicitly set
     unset,
@@ -42,7 +39,6 @@ interface trace {
   }
 
   /// Timestamped event within a span
-  @since(version = 1.0.0)
   record span-event {
     /// Event name/type identifier
     name: string,
@@ -53,7 +49,6 @@ interface trace {
   }
 
   /// Link to another span (for distributed tracing)
-  @since(version = 1.0.0)
   record span-link {
     /// Target span context
     context: span-context,
@@ -62,7 +57,6 @@ interface trace {
   }
 
   /// Complete span data for export
-  @since(version = 1.0.0)
   record span-data {
     /// Operation name (should be low cardinality)
     name: string,
@@ -86,6 +80,12 @@ interface trace {
     status: span-status,
     /// Instrumentation scope that created this span (OTLP requirement)
     instrumentation-scope: instrumentation-scope,
+    /// Number of attributes dropped due to limits (OTLP requirement)
+    dropped-attributes-count: u32,
+    /// Number of events dropped due to limits (OTLP requirement)
+    dropped-events-count: u32,
+    /// Number of links dropped due to limits (OTLP requirement)
+    dropped-links-count: u32,
   }
 
   // ============================================================================
@@ -93,7 +93,6 @@ interface trace {
   // ============================================================================
 
   /// Sampling strategy configuration variants
-  @since(version = 1.0.0)
   variant sampler-config {
     /// Sample all traces (100% sampling)
     always-on,
@@ -106,7 +105,6 @@ interface trace {
   }
 
   /// Per-signal data limits to prevent resource exhaustion
-  @since(version = 1.0.0)
   record trace-limits-config {
     /// Maximum attributes per span
     max-attributes-per-span: u32,
@@ -130,7 +128,6 @@ interface trace {
 
   /// Span resource for distributed tracing
   /// Follows WASI resource lifecycle with static finish method
-  @since(version = 1.0.0)
   resource span {
     /// Get the span's context for propagation
     get-context: func() -> span-context;
@@ -173,8 +170,15 @@ interface trace {
 
   /// Tracer provider resource for distributed tracing
   /// Creates and manages tracer instances
-  @since(version = 1.0.0)
   resource tracer-provider {
+    /// Create a new tracer provider with optional configuration
+    /// If not provided, uses defaults: AlwaysOn sampling, standard limits (128/128/128)
+    constructor(
+      sampler: option<sampler-config>,
+      limits: option<trace-limits-config>,
+      service-resource: option<otel-resource>
+    );
+
     /// Get a tracer for the given instrumentation scope
     get-tracer: func(
       name: string,
@@ -202,37 +206,47 @@ interface trace {
   // TRACE EXPORT - Signal-specific export functionality (OTLP /v1/traces)
   // ============================================================================
 
-  /// Trace exporter resource for OTLP trace export
-  /// Handles export to OTLP /v1/traces endpoint
-  @since(version = 1.0.0)
-  resource trace-exporter {
-    /// Export a batch of spans to the configured endpoint
-    /// Requires resource information for OTLP compliance
-    export-spans: func(spans: list<span-data>, service-resource: otel-resource) -> export-result;
-
-    /// Force flush any pending spans
-    force-flush: func() -> bool;
-
-    /// Finalize the exporter and flush remaining data
-    /// Consumes the exporter handle (WASI pattern)
-    finish: static func(this: trace-exporter) -> bool;
+  /// Serialization error types for OTLP encoding
+  variant serialization-error {
+    /// JSON serialization failed
+    json-encoding(string),
+    /// Protobuf encoding failed
+    protobuf-encoding(string),
+    /// Invalid span data structure
+    invalid-data(string),
   }
 
-  // Trace export functions
-  /// Create a trace exporter with the given configuration
-  /// Maps to OTLP /v1/traces endpoint
-  create-trace-exporter: func(config: export-config) -> result<trace-exporter, string>;
+  /// Trace exporter resource for OTLP trace export
+  /// Handles batching and export to OTLP /v1/traces endpoint
+  /// Uses shared http-client for actual HTTP transport
+  resource trace-exporter {
+    /// Create trace exporter with optional batch size configuration
+    /// If batch-size is not specified, defaults to 512 spans
+    /// Maximum allowed batch size is 10,000 spans
+    constructor(batch-size: option<u32>);
 
-  /// Export a batch of spans using the provided configuration
-  /// Direct export without creating a persistent exporter
-  /// Requires resource information for OTLP compliance
-  export-trace-batch: func(spans: list<span-data>, service-resource: otel-resource, config: export-config) -> export-result;
+    /// Add spans to internal batch (does not trigger export)
+    add-spans: func(spans: list<span-data>);
+
+    /// Set resource information for OTLP export
+    set-resource: func(service-resource: otel-resource);
+
+    /// Export accumulated spans using the provided HTTP client
+    /// Serializes spans to OTLP format and sends to /v1/traces
+    /// Non-consuming - exporter can be reused for multiple batches
+    export-batch: func(client: borrow<http-client>) -> export-result;
+
+    /// Force flush any pending spans using the provided HTTP client
+    force-flush: func(client: borrow<http-client>) -> bool;
+
+    /// Finalize the exporter and flush remaining data
+    /// Exports any remaining spans before cleanup
+    /// Consumes the exporter handle (WASI pattern)
+    finish: static func(this: trace-exporter, client: borrow<http-client>) -> bool;
+  }
 
   /// Serialize spans to OTLP format for export
   /// Returns raw bytes ready for HTTP transport
-  serialize-spans: func(spans: list<span-data>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, string>;
-
-  /// Validate spans before export
-  /// Checks for required fields and data consistency
-  validate-spans: func(spans: list<span-data>) -> result<_, string>;
+  /// Used internally by trace-exporter.export-batch()
+  serialize-spans: func(spans: list<span-data>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, serialization-error>;
 }

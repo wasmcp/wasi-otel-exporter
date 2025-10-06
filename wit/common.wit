@@ -1,14 +1,12 @@
-package wasi:otel-sdk@1.0.0;
+package wasi:otel-sdk@0.1.0-alpha.3;
 
 // ============================================================================
 // FOUNDATIONAL TYPES - Used by all observability signals
 // ============================================================================
 
-@since(version = 1.0.0)
 interface foundation {
 
   /// Key-value pair for nested attributes (OTLP KeyValue)
-  @since(version = 1.0.0)
   record key-value {
     /// Attribute name
     key: string,
@@ -17,7 +15,6 @@ interface foundation {
   }
 
   /// Simple attribute values (no nesting to avoid circular dependency)
-  @since(version = 1.0.0)
   variant simple-value {
     /// String value (UTF-8)
     %string(string),
@@ -32,7 +29,6 @@ interface foundation {
   }
 
   /// OpenTelemetry attribute value types (OTLP AnyValue compliant)
-  @since(version = 1.0.0)
   variant attribute-value {
     /// String value (UTF-8)
     %string(string),
@@ -57,7 +53,6 @@ interface foundation {
   }
 
   /// Common attribute key-value pair for telemetry metadata
-  @since(version = 1.0.0)
   record attribute {
     /// Attribute name
     key: string,
@@ -66,7 +61,6 @@ interface foundation {
   }
 
   /// Resource identification attributes
-  @since(version = 1.0.0)
   record otel-resource {
     /// Entity identification attributes
     attributes: list<attribute>,
@@ -75,7 +69,6 @@ interface foundation {
   }
 
   /// Instrumentation scope identification
-  @since(version = 1.0.0)
   record instrumentation-scope {
     /// Library/component name
     name: string,
@@ -90,12 +83,10 @@ interface foundation {
 }
 
 /// Distributed tracing context management and W3C TraceContext utilities
-@since(version = 1.0.0)
 interface context {
   use foundation.{attribute};
 
   /// W3C TraceContext compliant span context for trace correlation
-  @since(version = 1.0.0)
   record span-context {
     /// Unique trace identifier (MUST be exactly 16 bytes, W3C TraceContext)
     trace-id: list<u8>,
@@ -110,7 +101,6 @@ interface context {
   }
 
   /// Context carriers for W3C TraceContext propagation
-  @since(version = 1.0.0)
   record context-carrier {
     /// Context field name (e.g., "traceparent", "tracestate")
     key: string,
@@ -119,7 +109,6 @@ interface context {
   }
 
   /// Context propagation result with error handling
-  @since(version = 1.0.0)
   variant context-result {
     /// Successfully extracted or injected context
     success(span-context),
@@ -194,12 +183,11 @@ interface context {
 }
 
 /// OTLP export configuration and result types
-@since(version = 1.0.0)
 interface otel-export {
   /// OTLP export protocol options
-  @since(version = 1.0.0)
   variant export-protocol {
     /// OTLP over gRPC with Protocol Buffers
+    /// TODO: gRPC transport not yet implemented - planned for future release
     grpc,
     /// OTLP over HTTP with Protocol Buffers
     http-protobuf,
@@ -208,7 +196,6 @@ interface otel-export {
   }
 
   /// Compression options for export
-  @since(version = 1.0.0)
   variant compression-type {
     /// No compression
     none,
@@ -217,7 +204,6 @@ interface otel-export {
   }
 
   /// HTTP header key-value pair
-  @since(version = 1.0.0)
   record header-pair {
     /// Header name
     key: string,
@@ -226,7 +212,6 @@ interface otel-export {
   }
 
   /// Basic authentication configuration
-  @since(version = 1.0.0)
   record basic-auth-config {
     /// Username for basic authentication
     username: string,
@@ -235,40 +220,12 @@ interface otel-export {
   }
 
   /// Bearer token authentication configuration
-  @since(version = 1.0.0)
   record bearer-token-config {
     /// Bearer token value
     token: string,
   }
 
-  /// OAuth2 client credentials authentication configuration
-  @since(version = 1.0.0)
-  record oauth2-config {
-    /// OAuth2 client identifier
-    client-id: string,
-    /// OAuth2 client secret
-    client-secret: string,
-    /// Token endpoint URL
-    token-url: string,
-    /// OAuth2 scopes (optional)
-    scopes: list<string>,
-  }
-
-  /// OpenID Connect authentication configuration
-  @since(version = 1.0.0)
-  record oidc-config {
-    /// OIDC issuer URL
-    issuer-url: string,
-    /// OIDC audience
-    audience: string,
-    /// OIDC client ID (optional for some flows)
-    client-id: option<string>,
-    /// OIDC client secret (optional for some flows)
-    client-secret: option<string>,
-  }
-
   /// Authentication configuration variants for OTLP exporters
-  @since(version = 1.0.0)
   variant auth-config {
     /// No authentication
     none,
@@ -276,16 +233,11 @@ interface otel-export {
     basic(basic-auth-config),
     /// Bearer token authentication
     bearer(bearer-token-config),
-    /// OAuth2 client credentials flow
-    oauth2(oauth2-config),
-    /// OpenID Connect authentication
-    oidc(oidc-config),
     /// Custom headers for other authentication mechanisms
     headers(list<header-pair>),
   }
 
   /// Retry configuration for export operations
-  @since(version = 1.0.0)
   record retry-config {
     /// Maximum retry attempts
     max-attempts: u32,
@@ -296,7 +248,6 @@ interface otel-export {
   }
 
   /// Export configuration for OTLP exporters
-  @since(version = 1.0.0)
   record export-config {
     /// OTLP endpoint URL
     endpoint: string,
@@ -313,7 +264,6 @@ interface otel-export {
   }
 
   /// Export error details
-  @since(version = 1.0.0)
   record export-error {
     /// Number of failed items
     failed-count: u32,
@@ -322,7 +272,6 @@ interface otel-export {
   }
 
   /// Export operation result
-  @since(version = 1.0.0)
   variant export-result {
     /// Export completed successfully
     success,
@@ -330,5 +279,56 @@ interface otel-export {
     failure(string),
     /// Export partially succeeded
     partial-failure(export-error),
+  }
+
+  /// HTTP client creation errors
+  variant client-error {
+    /// Endpoint URL is empty or missing
+    empty-endpoint,
+    /// Endpoint URL is malformed or invalid
+    invalid-endpoint,
+    /// Export protocol is not supported
+    unsupported-protocol,
+    /// Timeout configuration is invalid (e.g., zero timeout)
+    invalid-timeout,
+    /// General configuration error with details
+    config-error(string),
+  }
+
+  /// Shared HTTP client for all observability signals
+  /// Handles authentication, compression, retries, and protocol differences
+  /// Signal-agnostic - does not reference spans, logs, or metrics types
+  resource http-client {
+    /// Create HTTP client from export configuration
+    /// Validates configuration and returns error if invalid
+    ///
+    /// # Errors
+    /// - `empty-endpoint`: Endpoint URL cannot be empty
+    /// - `invalid-endpoint`: Endpoint URL is malformed (must start with http:// or https://)
+    /// - `unsupported-protocol`: Protocol is not supported by this implementation
+    /// - `invalid-timeout`: Timeout must be greater than zero
+    /// - `config-error`: General configuration validation failure
+    new: static func(config: export-config) -> result<http-client, client-error>;
+
+    /// Get the configured export protocol
+    /// Returns the protocol specified in the export config
+    get-protocol: func() -> export-protocol;
+
+    /// Send OTLP request to specific signal endpoint
+    /// Handles: authentication, compression, retries, protocol encoding
+    /// BLOCKING call - waits for HTTP response or retry exhaustion
+    ///
+    /// Parameters:
+    /// - signal-path: Signal-specific endpoint path (e.g., "/v1/traces", "/v1/logs", "/v1/metrics")
+    /// - otlp-payload: Pre-serialized OTLP data (protobuf or JSON bytes)
+    /// - content-type: Signal and protocol-specific content type
+    send-otlp: func(signal-path: string, otlp-payload: list<u8>, content-type: string) -> export-result;
+
+    /// Force flush any buffered data (if client implements internal buffering)
+    force-flush: func() -> bool;
+
+    /// Shutdown HTTP client and release resources
+    /// Consumes the client handle (WASI pattern)
+    shutdown: static func(this: http-client) -> bool;
   }
 }

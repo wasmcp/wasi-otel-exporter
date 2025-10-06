@@ -1,21 +1,19 @@
-package wasi:otel-sdk@1.0.0;
+package wasi:otel-sdk@0.1.0-alpha.3;
 
 /// Complete OpenTelemetry metrics interface
 ///
 /// This interface contains all metrics functionality: types, API resources,
 /// configuration, and export. A metrics-only component imports just this
 /// interface plus common foundation - no cross-signal dependencies.
-@since(version = 1.0.0)
 interface metrics {
   use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
-  use otel-export.{export-config, export-result, export-protocol};
+  use otel-export.{http-client, export-result, export-protocol};
 
   // ============================================================================
   // METRIC TYPES
   // ============================================================================
 
   /// Metric instrument types following OpenTelemetry conventions
-  @since(version = 1.0.0)
   variant instrument-kind {
     /// Counter - monotonically increasing values
     counter,
@@ -28,7 +26,6 @@ interface metrics {
   }
 
   /// Aggregation temporality for metric data points
-  @since(version = 1.0.0)
   variant aggregation-temporality {
     /// Delta - measurements since last export
     delta,
@@ -37,7 +34,6 @@ interface metrics {
   }
 
   /// Metric data point value types
-  @since(version = 1.0.0)
   variant metric-value {
     /// 64-bit signed integer value
     int64(s64),
@@ -46,7 +42,6 @@ interface metrics {
   }
 
   /// Histogram bucket boundary and count
-  @since(version = 1.0.0)
   record histogram-bucket {
     /// Upper boundary (exclusive, +Inf for last bucket)
     upper-bound: f64,
@@ -55,7 +50,6 @@ interface metrics {
   }
 
   /// Histogram data with distribution information
-  @since(version = 1.0.0)
   record histogram-data {
     /// Total count of measurements
     count: u64,
@@ -70,7 +64,6 @@ interface metrics {
   }
 
   /// Exemplar - sample measurement with trace context
-  @since(version = 1.0.0)
   record exemplar {
     /// Measurement value
     value: f64,
@@ -85,7 +78,6 @@ interface metrics {
   }
 
   /// Complete metric data point for export
-  @since(version = 1.0.0)
   record metric-data-point {
     /// Data point start time (Unix epoch nanoseconds)
     start-time: u64,
@@ -102,7 +94,6 @@ interface metrics {
   }
 
   /// Complete metric for export
-  @since(version = 1.0.0)
   record metric-data {
     /// Metric name (should be low cardinality)
     name: string,
@@ -125,7 +116,6 @@ interface metrics {
   // ============================================================================
 
   /// Per-signal data limits to prevent resource exhaustion
-  @since(version = 1.0.0)
   record metric-limits-config {
     /// Maximum attributes per metric data point
     max-attributes-per-data-point: u32,
@@ -147,7 +137,6 @@ interface metrics {
 
   /// Meter provider resource for metrics collection
   /// Creates and manages meter instances
-  @since(version = 1.0.0)
   resource meter-provider {
     /// Get a meter for the given instrumentation scope
     get-meter: func(
@@ -160,7 +149,6 @@ interface metrics {
 
   /// Meter resource for metrics instrumentation
   /// Creates instruments and records measurements
-  @since(version = 1.0.0)
   resource meter {
     /// Create a counter instrument
     create-counter: func(
@@ -206,36 +194,34 @@ interface metrics {
   // ============================================================================
 
   /// Metric exporter resource for OTLP metric export
-  /// Handles export to OTLP /v1/metrics endpoint
-  @since(version = 1.0.0)
+  /// Handles batching and export to OTLP /v1/metrics endpoint
+  /// Uses shared http-client for actual HTTP transport
   resource metric-exporter {
-    /// Export a batch of metrics to the configured endpoint
-    /// Requires resource information for OTLP compliance
-    export-metrics: func(metrics: list<metric-data>, service-resource: otel-resource) -> export-result;
+    /// Create metric exporter
+    constructor();
 
-    /// Force flush any pending metrics
-    force-flush: func() -> bool;
+    /// Add metrics to internal batch (does not trigger export)
+    add-metrics: func(metrics: list<metric-data>);
+
+    /// Set resource information for OTLP export
+    set-resource: func(service-resource: otel-resource);
+
+    /// Export accumulated metrics using the provided HTTP client
+    /// Serializes metrics to OTLP format and sends to /v1/metrics
+    /// Non-consuming - exporter can be reused for multiple batches
+    export-batch: func(client: borrow<http-client>) -> export-result;
+
+    /// Force flush any pending metrics using the provided HTTP client
+    force-flush: func(client: borrow<http-client>) -> bool;
 
     /// Finalize the exporter and flush remaining data
+    /// Exports any remaining metrics before cleanup
     /// Consumes the exporter handle (WASI pattern)
-    finish: static func(this: metric-exporter) -> bool;
+    finish: static func(this: metric-exporter, client: borrow<http-client>) -> bool;
   }
-
-  // Metric export functions
-  /// Create a metric exporter with the given configuration
-  /// Maps to OTLP /v1/metrics endpoint
-  create-metric-exporter: func(config: export-config) -> result<metric-exporter, string>;
-
-  /// Export a batch of metrics using the provided configuration
-  /// Direct export without creating a persistent exporter
-  /// Requires resource information for OTLP compliance
-  export-metric-batch: func(metrics: list<metric-data>, service-resource: otel-resource, config: export-config) -> export-result;
 
   /// Serialize metrics to OTLP format for export
   /// Returns raw bytes ready for HTTP transport
+  /// Used internally by metric-exporter.export-batch()
   serialize-metrics: func(metrics: list<metric-data>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, string>;
-
-  /// Validate metrics before export
-  /// Checks for required fields and data consistency
-  validate-metrics: func(metrics: list<metric-data>) -> result<_, string>;
 }
