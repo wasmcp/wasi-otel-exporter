@@ -4,15 +4,42 @@ package wasi:otel-sdk@0.1.0-alpha.3;
 ///
 /// This file defines WebAssembly Component Model worlds for signal-specific
 /// and multi-signal component composition following Component Model best practices.
-/// Uses focused interface imports for minimal dependency surfaces.
+/// Uses transport abstraction for complete protocol independence.
 ///
 /// Architecture:
-/// - otel-transport: HTTP transport component (imports wasi:http, exports otel-export)
-/// - Signal SDKs: Signal components (import otel-export, export signals)
-/// - WAC composition wires transport → signals for complete observability stack
+/// - Transport components: Export abstract `transport` interface
+///   - HTTP transport: Separate component with HTTP-specific config
+///   - gRPC transport: Separate component with gRPC-specific config
+///   - File transport: Separate component for file-based export
+///   - Stdout transport: Separate component for container logging
+/// - Signal SDKs: Import only abstract `transport` interface
+/// - WAC composition: Wires concrete transport → abstract imports
+///
+/// Key benefit: Signals know nothing about HTTP/gRPC/file details,
+/// enabling dynamic transport swapping at composition time
 
 // ============================================================================
-// TRANSPORT COMPONENT WORLD
+// TRANSPORT COMPONENT WORLDS
+// ============================================================================
+
+/// HTTP transport component world
+/// Implements OTLP/HTTP transport with authentication, compression, and retry
+/// Exports both abstract transport interface and HTTP-specific configuration
+world otel-http-transport {
+  /// Import WASI HTTP for outgoing HTTP requests
+  import wasi:http/outgoing-handler@0.2.0;
+
+  /// Export abstract transport interface
+  /// Signal SDKs import this - they never know it's HTTP
+  export transport;
+
+  /// Export HTTP-specific configuration factory
+  /// Users import this to create HTTP-configured transports
+  export http-transport;
+}
+
+// ============================================================================
+// CONTEXT PROVIDER WORLD
 // ============================================================================
 
 /// Context provider component world
@@ -22,27 +49,12 @@ world context-provider {
   /// Import WASI random for trace/span ID generation
   import wasi:random/random@0.2.0;
 
-  /// Import foundation types
-  import foundation;
+  /// Import common types
+  import common;
 
   /// Export context management interface
   /// Signal components import this and WAC wires them together
   export context;
-}
-
-/// OpenTelemetry HTTP transport component world
-/// Implements the http-client resource using WASI HTTP
-/// Exported as standalone component for WAC composition with signal components
-world otel-transport {
-  /// Import WASI HTTP for outgoing HTTP requests
-  import wasi:http/outgoing-handler@0.2.0;
-
-  /// Import foundation types for configuration
-  import foundation;
-
-  /// Export HTTP transport interface
-  /// Signal components import this and WAC wires them together
-  export otel-export;
 }
 
 // ============================================================================
@@ -51,14 +63,15 @@ world otel-transport {
 
 /// Tracing-only SDK component world
 /// Provides tracing providers and span management capabilities
-/// Composed with otel-transport via WAC for HTTP export
+/// Completely transport-agnostic - works with any transport implementation
 world trace-sdk {
-  /// Import foundation types and context management
-  import foundation;
+  /// Import common types and context management
+  import common;
   import context;
 
-  /// Import HTTP transport (satisfied by otel-transport component via WAC)
-  import otel-export;
+  /// Import abstract transport interface
+  /// Satisfied by any transport component (HTTP, gRPC, file, stdout) via WAC
+  import transport;
 
   /// Export complete tracing functionality
   export trace;
@@ -74,13 +87,14 @@ world trace-app {
 
 /// Logging-only SDK component world
 /// Provides logging providers and structured logging capabilities
-/// Composed with otel-transport via WAC for HTTP export
+/// Completely transport-agnostic - works with any transport implementation
 world logs-sdk {
-  /// Import foundation types
-  import foundation;
+  /// Import common types
+  import common;
 
-  /// Import HTTP transport (satisfied by otel-transport component via WAC)
-  import otel-export;
+  /// Import abstract transport interface
+  /// Satisfied by any transport component (HTTP, gRPC, file, stdout) via WAC
+  import transport;
 
   /// Export complete logging functionality
   export logs;
@@ -94,13 +108,14 @@ world logs-app {
 
 /// Metrics-only SDK component world
 /// Provides meter providers and instrumentation capabilities
-/// Composed with otel-transport via WAC for HTTP export
+/// Completely transport-agnostic - works with any transport implementation
 world metrics-sdk {
-  /// Import foundation types
-  import foundation;
+  /// Import common types
+  import common;
 
-  /// Import HTTP transport (satisfied by otel-transport component via WAC)
-  import otel-export;
+  /// Import abstract transport interface
+  /// Satisfied by any transport component (HTTP, gRPC, file, stdout) via WAC
+  import transport;
 
   /// Export complete metrics functionality
   export metrics;
@@ -118,14 +133,15 @@ world metrics-app {
 
 /// Complete OpenTelemetry SDK component world
 /// Provides all observability signals with unified export
-/// Composed with otel-transport via WAC for HTTP export
+/// Completely transport-agnostic - works with any transport implementation
 world otel-sdk {
-  /// Import all foundation interfaces
-  import foundation;
+  /// Import all common interfaces
+  import common;
   import context;
 
-  /// Import HTTP transport (satisfied by otel-transport component via WAC)
-  import otel-export;
+  /// Import abstract transport interface
+  /// Satisfied by any transport component (HTTP, gRPC, file, stdout) via WAC
+  import transport;
 
   /// Export all observability signals
   export trace;

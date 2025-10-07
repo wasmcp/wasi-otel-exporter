@@ -2,12 +2,31 @@ package wasi:otel-sdk@0.1.0-alpha.3;
 
 /// Complete OpenTelemetry logging interface
 ///
-/// This interface contains all logging functionality: types, API resources,
-/// configuration, and export. A logging-only component imports just this
-/// interface plus common foundation - no cross-signal dependencies.
+/// Provides structured logging with automatic trace correlation, severity levels,
+/// and OTLP export. Supports both structured (key-value) and unstructured (string)
+/// log formats with optional trace context correlation.
+///
+/// Based on the OpenTelemetry specification:
+/// - Logs API: <https://opentelemetry.io/docs/specs/otel/logs/api/>
+/// - Logs SDK: <https://opentelemetry.io/docs/specs/otel/logs/sdk/>
+/// - OTLP Logs: <https://opentelemetry.io/docs/specs/otlp/#logs>
+/// - Log Data Model: <https://opentelemetry.io/docs/specs/otel/logs/data-model/>
+///
+/// WASM-specific design considerations:
+/// - Component-managed context for automatic trace correlation
+/// - Explicit emit() calls (no implicit batching in WASM single-threaded model)
+/// - Structured log bodies via OTLP AnyValue (string/bytes/kvlist variants)
+/// - Severity number enum (no free-form strings) for efficient serialization
+/// - Observed timestamp captured at emit time for edge latency measurement
+///
+/// Edge computing optimizations:
+/// - Minimal overhead - log records created on-demand, not buffered
+/// - Binary log bodies reduce serialization cost in high-throughput scenarios
+/// - Automatic trace/span correlation for request tracing in edge functions
+/// - Severity-based filtering prevents debug logs overwhelming edge bandwidth
 interface logs {
-  use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
-  use otel-export.{http-client, export-result, export-protocol};
+  use common.{attribute, attribute-value, otel-resource, instrumentation-scope};
+  use transport.{exporter-transport, export-result};
 
   // ============================================================================
   // LOG TYPES
@@ -95,6 +114,13 @@ interface logs {
   /// Logger provider resource for structured logging
   /// Creates and manages logger instances
   resource logger-provider {
+    /// Create a new logger provider with optional configuration
+    /// If not provided, uses defaults: standard limits (128 attributes)
+    constructor(
+      limits: option<log-limits-config>,
+      service-resource: option<otel-resource>
+    );
+
     /// Get a logger for the given instrumentation scope
     get-logger: func(
       name: string,
@@ -116,6 +142,14 @@ interface logs {
 
     /// Check if logging is enabled (optimization)
     logger-enabled: func(logger: logger) -> bool;
+
+    /// Force flush all pending log records (OTEL: LoggerProvider.forceFlush())
+    /// Returns true if flush succeeded
+    force-flush: func() -> bool;
+
+    /// Shutdown the provider and flush all pending log records (OTEL: LoggerProvider.shutdown())
+    /// Consumes the provider resource (WASI pattern)
+    shutdown: static func(this: logger-provider) -> bool;
   }
 
   // ============================================================================
@@ -123,8 +157,8 @@ interface logs {
   // ============================================================================
 
   /// Log exporter resource for OTLP log export
-  /// Handles batching and export to OTLP /v1/logs endpoint
-  /// Uses shared http-client for actual HTTP transport
+  /// Handles batching and export - completely transport-agnostic
+  /// Works with any transport implementation (HTTP, gRPC, file, stdout)
   resource log-exporter {
     /// Create log exporter
     constructor();
@@ -135,22 +169,27 @@ interface logs {
     /// Set resource information for OTLP export
     set-resource: func(service-resource: otel-resource);
 
-    /// Export accumulated log records using the provided HTTP client
-    /// Serializes logs to OTLP format and sends to /v1/logs
+    /// Export accumulated log records using the provided abstract transport
+    /// Serializes logs to OTLP format and sends via transport
     /// Non-consuming - exporter can be reused for multiple batches
-    export-batch: func(client: borrow<http-client>) -> export-result;
+    export-batch: func(transport: borrow<exporter-transport>) -> export-result;
 
-    /// Force flush any pending log records using the provided HTTP client
-    force-flush: func(client: borrow<http-client>) -> bool;
+    /// Force flush any pending log records using the provided transport
+    force-flush: func(transport: borrow<exporter-transport>) -> bool;
 
-    /// Finalize the exporter and flush remaining data
-    /// Exports any remaining logs before cleanup
+    /// Shutdown the exporter and flush remaining data
+    /// Exports any remaining logs before cleanup (OTEL: exporter.shutdown())
     /// Consumes the exporter handle (WASI pattern)
-    finish: static func(this: log-exporter, client: borrow<http-client>) -> bool;
+    shutdown: static func(this: log-exporter, transport: borrow<exporter-transport>) -> bool;
   }
 
-  /// Serialize log records to OTLP format for export
-  /// Returns raw bytes ready for HTTP transport
+  /// Serialize log records to OTLP protobuf format
+  /// Returns raw protobuf bytes ready for transport
   /// Used internally by log-exporter.export-batch()
-  serialize-logs: func(logs: list<log-record>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, string>;
+  serialize-logs-protobuf: func(logs: list<log-record>, service-resource: otel-resource) -> result<list<u8>, string>;
+
+  /// Serialize log records to OTLP JSON format
+  /// Returns raw JSON bytes ready for transport
+  /// Used internally by log-exporter.export-batch()
+  serialize-logs-json: func(logs: list<log-record>, service-resource: otel-resource) -> result<list<u8>, string>;
 }

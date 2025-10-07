@@ -1,0 +1,171 @@
+package wasi:otel-sdk@0.1.0-alpha.3;
+
+/// HTTP-specific transport configuration for OTLP export
+///
+/// Provides HTTP/HTTPS transport factory and configuration for OTLP/HTTP protocol.
+/// Implements the abstract `transport` interface with HTTP-specific features including
+/// authentication, compression, retry logic, and timeout management.
+///
+/// Based on the OpenTelemetry specification:
+/// - OTLP/HTTP: <https://opentelemetry.io/docs/specs/otlp/#otlphttp>
+/// - OTLP HTTP Request: <https://opentelemetry.io/docs/specs/otlp/#otlphttp-request>
+/// - Authentication: <https://opentelemetry.io/docs/specs/otlp/#authentication>
+///
+/// WASM-specific design considerations:
+/// - Factory pattern returns abstract transport
+/// - Configuration validated at transport creation time (fail-fast)
+/// - Uses WASI HTTP for outgoing requests 
+/// - Stateless HTTP client - all state in resource handle
+/// - Configurable compression (gzip) 
+interface http-transport {
+  use transport.{exporter-transport, export-result, content-type};
+
+  // ============================================================================
+  // HTTP PROTOCOL CONFIGURATION
+  // ============================================================================
+
+  /// Compression options for HTTP requests
+  variant compression-type {
+    /// No compression - send raw payload
+    none,
+    /// Gzip compression - reduces bandwidth, adds CPU overhead
+    gzip,
+  }
+
+  // ============================================================================
+  // HTTP AUTHENTICATION CONFIGURATION
+  // ============================================================================
+
+  /// HTTP header key-value pair for custom headers
+  record header-pair {
+    /// Header name (e.g., "Authorization", "X-Custom-Header")
+    key: string,
+    /// Header value
+    value: string,
+  }
+
+  /// HTTP Basic authentication credentials
+  record basic-auth-config {
+    /// Username for HTTP Basic auth
+    username: string,
+    /// Password for HTTP Basic auth (consider using secure storage)
+    password: string,
+  }
+
+  /// Bearer token authentication configuration
+  record bearer-token-config {
+    /// Bearer token value (e.g., API key, JWT)
+    token: string,
+  }
+
+  /// Authentication configuration variants
+  variant auth-config {
+    /// No authentication required
+    none,
+    /// HTTP Basic authentication (RFC 7617)
+    basic(basic-auth-config),
+    /// Bearer token authentication (RFC 6750)
+    bearer(bearer-token-config),
+    /// Custom headers for proprietary auth mechanisms
+    headers(list<header-pair>),
+  }
+
+  // ============================================================================
+  // RETRY AND RELIABILITY CONFIGURATION
+  // ============================================================================
+
+  /// Retry configuration for transient failures
+  record retry-config {
+    /// Maximum retry attempts before giving up
+    max-attempts: u32,
+    /// Initial delay in milliseconds before first retry
+    initial-delay-ms: u32,
+    /// Maximum delay in milliseconds (for exponential backoff)
+    max-delay-ms: u32,
+  }
+
+  // ============================================================================
+  // HTTP TRANSPORT CONFIGURATION
+  // ============================================================================
+
+  /// Complete HTTP transport configuration
+  record http-config {
+    /// OTLP endpoint URL (must start with http:// or https://)
+    /// Example: "https://api.honeycomb.io" or "http://localhost:4318"
+    endpoint: string,
+
+    /// Authentication configuration
+    authentication: auth-config,
+
+    /// Request timeout in milliseconds
+    /// Applies to connection establishment and response reception
+    timeout-ms: u32,
+
+    /// OTLP payload encoding format (protobuf or JSON)
+    /// Maps to HTTP Content-Type header
+    protocol: content-type,
+
+    /// Compression type for request bodies
+    compression: compression-type,
+
+    /// Optional retry configuration
+    /// If not specified, defaults to: max-attempts=3, initial-delay=1000ms, max-delay=32000ms
+    retry: option<retry-config>,
+  }
+
+  // ============================================================================
+  // HTTP TRANSPORT FACTORY
+  // ============================================================================
+
+  /// HTTP transport creation errors
+  variant http-transport-error {
+    /// Endpoint URL is empty or missing
+    empty-endpoint,
+    /// Endpoint URL is malformed (must start with http:// or https://)
+    invalid-endpoint,
+    /// Timeout configuration is invalid (must be > 0)
+    invalid-timeout,
+    /// General configuration error with details
+    config-error(string),
+  }
+
+  /// Create HTTP transport from configuration
+  ///
+  /// Validates the HTTP configuration and returns an abstract exporter-transport
+  /// resource that implements the transport interface. The returned transport
+  /// can be shared across all signals (traces, logs, metrics).
+  ///
+  /// # Configuration Validation
+  /// - Endpoint must be non-empty and start with http:// or https://
+  /// - Timeout must be greater than zero
+  /// - Authentication credentials are validated for proper format
+  ///
+  /// # Returns
+  /// - Ok(exporter-transport): Successfully configured HTTP transport
+  /// - Err(http-transport-error): Configuration validation failed
+  ///
+  /// # Example Usage
+  /// ```
+  /// let config = http-config {
+  ///   endpoint: "https://api.honeycomb.io",
+  ///   authentication: auth-config::bearer(bearer-token-config {
+  ///     token: "your-api-key"
+  ///   }),
+  ///   timeout-ms: 10000,
+  ///   protocol: content-type::protobuf,
+  ///   compression: compression-type::gzip,
+  ///   retry: some(retry-config {
+  ///     max-attempts: 3,
+  ///     initial-delay-ms: 1000,
+  ///     max-delay-ms: 32000,
+  ///   })
+  /// };
+  ///
+  /// let transport = create-http-transport(config)?;
+  /// // Use transport with all signals
+  /// trace-exporter.export-batch(&transport);
+  /// log-exporter.export-batch(&transport);
+  /// metric-exporter.export-batch(&transport);
+  /// ```
+  create-http-transport: func(config: http-config) -> result<exporter-transport, http-transport-error>;
+}

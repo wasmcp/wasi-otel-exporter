@@ -2,12 +2,33 @@ package wasi:otel-sdk@0.1.0-alpha.3;
 
 /// Complete OpenTelemetry metrics interface
 ///
-/// This interface contains all metrics functionality: types, API resources,
-/// configuration, and export. A metrics-only component imports just this
-/// interface plus common foundation - no cross-signal dependencies.
+/// Provides metrics collection capabilities including meter providers, instrument
+/// creation (counter, histogram, gauge, up-down-counter), measurement recording,
+/// aggregation, and OTLP export. Enables performance monitoring and resource
+/// utilization tracking in WebAssembly components.
+///
+/// Based on the OpenTelemetry specification:
+/// - Metrics API: <https://opentelemetry.io/docs/specs/otel/metrics/api/>
+/// - Metrics SDK: <https://opentelemetry.io/docs/specs/otel/metrics/sdk/>
+/// - OTLP Metrics: <https://opentelemetry.io/docs/specs/otlp/#metrics>
+/// - Metric Data Model: <https://opentelemetry.io/docs/specs/otel/metrics/data-model/>
+///
+/// WASM-specific design considerations:
+/// - Explicit instrument creation and measurement recording (no callbacks in WASM)
+/// - Push-based aggregation model (no background aggregation threads)
+/// - Configurable exemplar sampling for trace correlation without excessive overhead
+/// - Pre-aggregated data points reduce memory footprint in constrained environments
+/// - Delta vs cumulative temporality configurable per deployment scenario
+///
+/// Edge computing optimizations:
+/// - Minimal memory overhead - configurable attribute/exemplar limits per data point
+/// - Efficient histogram bucketing reduces bandwidth for distribution data
+/// - Exemplar trace correlation enables end-to-end request performance analysis
+/// - Aggregation temporality choice: delta (bandwidth) vs cumulative (reliability)
+/// - Instrument-level enablement checks prevent unnecessary measurement overhead
 interface metrics {
-  use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
-  use otel-export.{http-client, export-result, export-protocol};
+  use common.{attribute, attribute-value, otel-resource, instrumentation-scope};
+  use transport.{exporter-transport, export-result};
 
   // ============================================================================
   // METRIC TYPES
@@ -138,6 +159,13 @@ interface metrics {
   /// Meter provider resource for metrics collection
   /// Creates and manages meter instances
   resource meter-provider {
+    /// Create a new meter provider with optional configuration
+    /// If not provided, uses defaults: standard limits (128 attributes, 128 exemplars)
+    constructor(
+      limits: option<metric-limits-config>,
+      service-resource: option<otel-resource>
+    );
+
     /// Get a meter for the given instrumentation scope
     get-meter: func(
       name: string,
@@ -145,6 +173,14 @@ interface metrics {
       schema-url: option<string>,
       attributes: list<attribute>
     ) -> meter;
+
+    /// Force flush all pending metrics (OTEL: MeterProvider.forceFlush())
+    /// Returns true if flush succeeded
+    force-flush: func() -> bool;
+
+    /// Shutdown the provider and flush all pending metrics (OTEL: MeterProvider.shutdown())
+    /// Consumes the provider resource (WASI pattern)
+    shutdown: static func(this: meter-provider) -> bool;
   }
 
   /// Meter resource for metrics instrumentation
@@ -194,8 +230,8 @@ interface metrics {
   // ============================================================================
 
   /// Metric exporter resource for OTLP metric export
-  /// Handles batching and export to OTLP /v1/metrics endpoint
-  /// Uses shared http-client for actual HTTP transport
+  /// Handles batching and export - completely transport-agnostic
+  /// Works with any transport implementation (HTTP, gRPC, file, stdout)
   resource metric-exporter {
     /// Create metric exporter
     constructor();
@@ -206,22 +242,27 @@ interface metrics {
     /// Set resource information for OTLP export
     set-resource: func(service-resource: otel-resource);
 
-    /// Export accumulated metrics using the provided HTTP client
-    /// Serializes metrics to OTLP format and sends to /v1/metrics
+    /// Export accumulated metrics using the provided abstract transport
+    /// Serializes metrics to OTLP format and sends via transport
     /// Non-consuming - exporter can be reused for multiple batches
-    export-batch: func(client: borrow<http-client>) -> export-result;
+    export-batch: func(transport: borrow<exporter-transport>) -> export-result;
 
-    /// Force flush any pending metrics using the provided HTTP client
-    force-flush: func(client: borrow<http-client>) -> bool;
+    /// Force flush any pending metrics using the provided transport
+    force-flush: func(transport: borrow<exporter-transport>) -> bool;
 
-    /// Finalize the exporter and flush remaining data
-    /// Exports any remaining metrics before cleanup
+    /// Shutdown the exporter and flush remaining data
+    /// Exports any remaining metrics before cleanup (OTEL: exporter.shutdown())
     /// Consumes the exporter handle (WASI pattern)
-    finish: static func(this: metric-exporter, client: borrow<http-client>) -> bool;
+    shutdown: static func(this: metric-exporter, transport: borrow<exporter-transport>) -> bool;
   }
 
-  /// Serialize metrics to OTLP format for export
-  /// Returns raw bytes ready for HTTP transport
+  /// Serialize metrics to OTLP protobuf format
+  /// Returns raw protobuf bytes ready for transport
   /// Used internally by metric-exporter.export-batch()
-  serialize-metrics: func(metrics: list<metric-data>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, string>;
+  serialize-metrics-protobuf: func(metrics: list<metric-data>, service-resource: otel-resource) -> result<list<u8>, string>;
+
+  /// Serialize metrics to OTLP JSON format
+  /// Returns raw JSON bytes ready for transport
+  /// Used internally by metric-exporter.export-batch()
+  serialize-metrics-json: func(metrics: list<metric-data>, service-resource: otel-resource) -> result<list<u8>, string>;
 }

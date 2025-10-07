@@ -1,10 +1,21 @@
 package wasi:otel-sdk@0.1.0-alpha.3;
 
-// ============================================================================
-// FOUNDATIONAL TYPES - Used by all observability signals
-// ============================================================================
-
-interface foundation {
+/// Common types used by all observability signals
+///
+/// Provides foundational types for OpenTelemetry telemetry data including
+/// attributes, resources, and instrumentation scopes. These types are shared
+/// across trace, logs, and metrics signals.
+///
+/// Based on the OpenTelemetry specification:
+/// - Attributes: <https://opentelemetry.io/docs/specs/otel/common/attribute-naming/>
+/// - Resources: <https://opentelemetry.io/docs/specs/otel/resource/semantic_conventions/>
+/// - OTLP Common: <https://opentelemetry.io/docs/specs/otlp/#otlpcommon>
+///
+/// WASM-specific design considerations:
+/// - No circular type dependencies (WIT limitation) - simplified value nesting
+/// - Explicit value type variants for cross-language compatibility
+/// - Schema URLs for semantic convention versioning in edge environments
+interface common {
 
   /// Key-value pair for nested attributes (OTLP KeyValue)
   record key-value {
@@ -83,8 +94,23 @@ interface foundation {
 }
 
 /// Distributed tracing context management and W3C TraceContext utilities
+///
+/// Implements W3C TraceContext propagation for distributed tracing across
+/// WebAssembly component boundaries. Provides context creation, parsing,
+/// injection, and extraction for trace correlation.
+///
+/// Based on specifications:
+/// - W3C TraceContext: <https://www.w3.org/TR/trace-context/>
+/// - OpenTelemetry Context: <https://opentelemetry.io/docs/specs/otel/context/>
+/// - OTLP Trace: <https://opentelemetry.io/docs/specs/otlp/#trace-service>
+///
+/// WASM-specific design considerations:
+/// - Component-managed context (not thread-local) for WASM single-threaded model
+/// - Explicit set/get/clear operations for cross-component context propagation
+/// - Binary trace/span IDs (16/8 bytes) for efficient edge computing transmission
+/// - No implicit context - all context management is explicit and deterministic
 interface context {
-  use foundation.{attribute};
+  use common.{attribute};
 
   /// W3C TraceContext compliant span context for trace correlation
   record span-context {
@@ -180,155 +206,4 @@ interface context {
 
   /// Set sampling flag in context
   set-sampled: func(context: span-context, sampled: bool) -> span-context;
-}
-
-/// OTLP export configuration and result types
-interface otel-export {
-  /// OTLP export protocol options
-  variant export-protocol {
-    /// OTLP over gRPC with Protocol Buffers
-    /// TODO: gRPC transport not yet implemented - planned for future release
-    grpc,
-    /// OTLP over HTTP with Protocol Buffers
-    http-protobuf,
-    /// OTLP over HTTP with JSON encoding
-    http-json,
-  }
-
-  /// Compression options for export
-  variant compression-type {
-    /// No compression
-    none,
-    /// Gzip compression
-    gzip,
-  }
-
-  /// HTTP header key-value pair
-  record header-pair {
-    /// Header name
-    key: string,
-    /// Header value
-    value: string,
-  }
-
-  /// Basic authentication configuration
-  record basic-auth-config {
-    /// Username for basic authentication
-    username: string,
-    /// Password for basic authentication
-    password: string,
-  }
-
-  /// Bearer token authentication configuration
-  record bearer-token-config {
-    /// Bearer token value
-    token: string,
-  }
-
-  /// Authentication configuration variants for OTLP exporters
-  variant auth-config {
-    /// No authentication
-    none,
-    /// HTTP Basic authentication
-    basic(basic-auth-config),
-    /// Bearer token authentication
-    bearer(bearer-token-config),
-    /// Custom headers for other authentication mechanisms
-    headers(list<header-pair>),
-  }
-
-  /// Retry configuration for export operations
-  record retry-config {
-    /// Maximum retry attempts
-    max-attempts: u32,
-    /// Initial retry delay in milliseconds
-    initial-delay-ms: u32,
-    /// Maximum retry delay in milliseconds (for exponential backoff)
-    max-delay-ms: u32,
-  }
-
-  /// Export configuration for OTLP exporters
-  record export-config {
-    /// OTLP endpoint URL
-    endpoint: string,
-    /// Authentication configuration
-    authentication: auth-config,
-    /// Request timeout in milliseconds
-    timeout-ms: u32,
-    /// Export protocol (gRPC/HTTP+protobuf/HTTP+JSON)
-    protocol: export-protocol,
-    /// Compression type
-    compression: compression-type,
-    /// Retry configuration (optional, for unreliable networks)
-    retry: option<retry-config>,
-  }
-
-  /// Export error details
-  record export-error {
-    /// Number of failed items
-    failed-count: u32,
-    /// Error description
-    error-message: string,
-  }
-
-  /// Export operation result
-  variant export-result {
-    /// Export completed successfully
-    success,
-    /// Export failed completely
-    failure(string),
-    /// Export partially succeeded
-    partial-failure(export-error),
-  }
-
-  /// HTTP client creation errors
-  variant client-error {
-    /// Endpoint URL is empty or missing
-    empty-endpoint,
-    /// Endpoint URL is malformed or invalid
-    invalid-endpoint,
-    /// Export protocol is not supported
-    unsupported-protocol,
-    /// Timeout configuration is invalid (e.g., zero timeout)
-    invalid-timeout,
-    /// General configuration error with details
-    config-error(string),
-  }
-
-  /// Shared HTTP client for all observability signals
-  /// Handles authentication, compression, retries, and protocol differences
-  /// Signal-agnostic - does not reference spans, logs, or metrics types
-  resource http-client {
-    /// Create HTTP client from export configuration
-    /// Validates configuration and returns error if invalid
-    ///
-    /// # Errors
-    /// - `empty-endpoint`: Endpoint URL cannot be empty
-    /// - `invalid-endpoint`: Endpoint URL is malformed (must start with http:// or https://)
-    /// - `unsupported-protocol`: Protocol is not supported by this implementation
-    /// - `invalid-timeout`: Timeout must be greater than zero
-    /// - `config-error`: General configuration validation failure
-    new: static func(config: export-config) -> result<http-client, client-error>;
-
-    /// Get the configured export protocol
-    /// Returns the protocol specified in the export config
-    get-protocol: func() -> export-protocol;
-
-    /// Send OTLP request to specific signal endpoint
-    /// Handles: authentication, compression, retries, protocol encoding
-    /// BLOCKING call - waits for HTTP response or retry exhaustion
-    ///
-    /// Parameters:
-    /// - signal-path: Signal-specific endpoint path (e.g., "/v1/traces", "/v1/logs", "/v1/metrics")
-    /// - otlp-payload: Pre-serialized OTLP data (protobuf or JSON bytes)
-    /// - content-type: Signal and protocol-specific content type
-    send-otlp: func(signal-path: string, otlp-payload: list<u8>, content-type: string) -> export-result;
-
-    /// Force flush any buffered data (if client implements internal buffering)
-    force-flush: func() -> bool;
-
-    /// Shutdown HTTP client and release resources
-    /// Consumes the client handle (WASI pattern)
-    shutdown: static func(this: http-client) -> bool;
-  }
 }

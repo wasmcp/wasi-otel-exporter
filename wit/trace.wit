@@ -2,13 +2,30 @@ package wasi:otel-sdk@0.1.0-alpha.3;
 
 /// Complete OpenTelemetry tracing interface
 ///
-/// This interface contains all tracing functionality: types, API resources,
-/// configuration, and export. A tracing-only component imports just this
-/// interface plus common foundation - no cross-signal dependencies.
+/// Provides distributed tracing capabilities including tracer providers, span
+/// management, sampling configuration, and OTLP export. Enables request tracing
+/// across WebAssembly component boundaries with W3C TraceContext propagation.
+///
+/// Based on the OpenTelemetry specification:
+/// - Tracing API: <https://opentelemetry.io/docs/specs/otel/trace/api/>
+/// - Tracing SDK: <https://opentelemetry.io/docs/specs/otel/trace/sdk/>
+/// - OTLP Trace: <https://opentelemetry.io/docs/specs/otlp/#traces>
+/// - Span Data Model: <https://opentelemetry.io/docs/specs/otel/trace/api/#span>
+///
+/// WASM-specific design considerations:
+/// - Resource-based span lifecycle (static finish method for consumption)
+/// - Component-managed context (no thread-local storage in WASM)
+/// - Explicit sampling decisions (no dynamic sampling in edge environments)
+/// - Batch export optimizations for constrained memory (configurable batch size)
+/// - Pre-serialization to protobuf/JSON before transport boundary crossing
+///
+/// Edge computing optimizations:
+/// - Minimal memory overhead - configurable attribute/event/link limits
+/// - Efficient binary trace IDs (16 bytes) for low-bandwidth propagation
 interface trace {
-  use foundation.{attribute, attribute-value, otel-resource, instrumentation-scope};
+  use common.{attribute, attribute-value, otel-resource, instrumentation-scope};
   use context.{span-context};
-  use otel-export.{http-client, export-result, export-protocol};
+  use transport.{exporter-transport, export-result};
 
   // ============================================================================
   // TRACE TYPES
@@ -162,10 +179,10 @@ interface trace {
       stacktrace: option<string>
     );
 
-    /// Finalize the span and return complete span data
+    /// End the span and return complete span data
     /// This consumes the span resource (WASI pattern)
-    /// Must be called to complete telemetry collection
-    finish: static func(this: span, end-time: option<u64>) -> span-data;
+    /// Must be called to complete telemetry collection (OTEL: span.end())
+    end: static func(this: span, end-time: option<u64>) -> span-data;
   }
 
   /// Tracer provider resource for distributed tracing
@@ -200,6 +217,14 @@ interface trace {
 
     /// Check if tracing is enabled (optimization)
     tracer-enabled: func(tracer: tracer) -> bool;
+
+    /// Force flush all pending spans (OTEL: TracerProvider.forceFlush())
+    /// Returns true if flush succeeded
+    force-flush: func() -> bool;
+
+    /// Shutdown the provider and flush all pending spans (OTEL: TracerProvider.shutdown())
+    /// Consumes the provider resource (WASI pattern)
+    shutdown: static func(this: tracer-provider) -> bool;
   }
 
   // ============================================================================
@@ -217,8 +242,8 @@ interface trace {
   }
 
   /// Trace exporter resource for OTLP trace export
-  /// Handles batching and export to OTLP /v1/traces endpoint
-  /// Uses shared http-client for actual HTTP transport
+  /// Handles batching and export - completely transport-agnostic
+  /// Works with any transport implementation (HTTP, gRPC, file, stdout)
   resource trace-exporter {
     /// Create trace exporter with optional batch size configuration
     /// If batch-size is not specified, defaults to 512 spans
@@ -231,22 +256,27 @@ interface trace {
     /// Set resource information for OTLP export
     set-resource: func(service-resource: otel-resource);
 
-    /// Export accumulated spans using the provided HTTP client
-    /// Serializes spans to OTLP format and sends to /v1/traces
+    /// Export accumulated spans using the provided abstract transport
+    /// Serializes spans to OTLP format and sends via transport
     /// Non-consuming - exporter can be reused for multiple batches
-    export-batch: func(client: borrow<http-client>) -> export-result;
+    export-batch: func(transport: borrow<exporter-transport>) -> export-result;
 
-    /// Force flush any pending spans using the provided HTTP client
-    force-flush: func(client: borrow<http-client>) -> bool;
+    /// Force flush any pending spans using the provided transport
+    force-flush: func(transport: borrow<exporter-transport>) -> bool;
 
-    /// Finalize the exporter and flush remaining data
-    /// Exports any remaining spans before cleanup
+    /// Shutdown the exporter and flush remaining data
+    /// Exports any remaining spans before cleanup (OTEL: exporter.shutdown())
     /// Consumes the exporter handle (WASI pattern)
-    finish: static func(this: trace-exporter, client: borrow<http-client>) -> bool;
+    shutdown: static func(this: trace-exporter, transport: borrow<exporter-transport>) -> bool;
   }
 
-  /// Serialize spans to OTLP format for export
-  /// Returns raw bytes ready for HTTP transport
+  /// Serialize spans to OTLP protobuf format
+  /// Returns raw protobuf bytes ready for transport
   /// Used internally by trace-exporter.export-batch()
-  serialize-spans: func(spans: list<span-data>, service-resource: otel-resource, protocol: export-protocol) -> result<list<u8>, serialization-error>;
+  serialize-spans-protobuf: func(spans: list<span-data>, service-resource: otel-resource) -> result<list<u8>, serialization-error>;
+
+  /// Serialize spans to OTLP JSON format
+  /// Returns raw JSON bytes ready for transport
+  /// Used internally by trace-exporter.export-batch()
+  serialize-spans-json: func(spans: list<span-data>, service-resource: otel-resource) -> result<list<u8>, serialization-error>;
 }

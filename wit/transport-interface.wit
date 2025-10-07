@@ -1,0 +1,106 @@
+package wasi:otel-sdk@0.1.0-alpha.3;
+
+/// Transport-agnostic export interface for OpenTelemetry signals
+///
+/// Defines the abstract contract that all OTLP transport implementations
+/// must satisfy. Enables dynamic transport swapping
+/// at component composition time without signal code changes.
+///
+/// Based on the OpenTelemetry specification:
+/// - OTLP Protocol: <https://opentelemetry.io/docs/specs/otlp/>
+/// - OTLP/HTTP: <https://opentelemetry.io/docs/specs/otlp/#otlphttp>
+/// - OTLP/gRPC: <https://opentelemetry.io/docs/specs/otlp/#otlpgrpc>
+///
+/// WASM-specific design considerations:
+/// - Transport abstraction via resource pattern
+/// - Borrowed resource handles for zero-copy signal→transport communication
+/// - Pre-serialized payloads reduce component boundary marshaling overhead
+/// - Signal-path routing for edge environments with constrained endpoints
+/// - Explicit flush/shutdown for deterministic resource cleanup in WASM
+///
+/// Edge computing optimizations:
+/// - Minimal memory footprint - signals share single transport instance
+/// - Configurable batch sizes and timeouts for intermittent connectivity
+interface transport {
+
+  /// OTLP signal type for routing
+  /// Maps to transport-specific paths:
+  /// - HTTP: /v1/traces, /v1/logs, /v1/metrics
+  /// - File: traces.jsonl, logs.jsonl, metrics.jsonl
+  /// - Stdout: trace, log, metric metadata tags
+  variant signal-type {
+    /// Trace telemetry signal
+    traces,
+    /// Log telemetry signal
+    logs,
+    /// Metric telemetry signal
+    metrics,
+  }
+
+  /// OTLP payload encoding format
+  /// Maps to transport-specific content types:
+  /// - HTTP: application/x-protobuf, application/json
+  /// - File: .pb, .json extensions
+  /// - Stdout: format metadata
+  variant content-type {
+    /// Protocol Buffers binary encoding
+    protobuf,
+    /// JSON text encoding
+    json,
+  }
+
+  /// Export error details
+  record export-error {
+    /// Number of failed items
+    failed-count: u32,
+    /// Error description
+    error-message: string,
+  }
+
+  /// Export operation result
+  variant export-result {
+    /// Export completed successfully
+    success,
+    /// Export failed completely
+    failure(string),
+    /// Export partially succeeded (some data rejected by backend)
+    partial-failure(export-error),
+  }
+
+  /// Abstract transport for OTLP export
+  ///
+  /// Implementations handle protocol-specific details:
+  /// - HTTP transport: sends to HTTP endpoints with auth/compression
+  /// - gRPC transport: sends via gRPC with metadata/compression
+  /// - File transport: writes to files in OTLP format
+  /// - Stdout transport: writes to stdout for container logging
+  ///
+  /// Signals use only this abstract interface via borrow<exporter-transport>
+  resource exporter-transport {
+    /// Send OTLP data to transport-specific destination
+    ///
+    /// Type-safe signal routing and format specification using variants.
+    /// Transport implementations map variants to protocol-specific values:
+    /// - HTTP transport: signal-type → URL path, content-type → HTTP header
+    /// - File transport: signal-type → filename, content-type → file extension
+    /// - Stdout transport: signal-type + content-type → metadata tags
+    ///
+    /// Parameters:
+    /// - signal: Type-safe signal routing (traces/logs/metrics)
+    /// - payload: Serialized OTLP data (protobuf or JSON bytes)
+    /// - format: Type-safe encoding format (protobuf/json)
+    ///
+    /// Returns: export-result indicating success/failure/partial-failure
+    send: func(signal: signal-type, payload: list<u8>, format: content-type) -> export-result;
+
+    /// Flush any buffered data
+    /// Forces immediate transmission of any pending data
+    /// Returns true if flush succeeded
+    flush: func() -> bool;
+
+    /// Shutdown and release transport resources
+    /// Consumes the transport handle (WASI pattern)
+    /// Implementations should flush remaining data before shutdown
+    shutdown: static func(this: exporter-transport) -> bool;
+  }
+}
